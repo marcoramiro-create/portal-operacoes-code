@@ -88,9 +88,50 @@ A evidência local indica três camadas distintas:
 
 O `Custo Moeda1` reproduz a SB9 com diferença residual muito pequena no trimestre analisado. Isso sustenta a hipótese de que o custo levado ao estoque deriva de um custo líquido/contábil registrado na SD1, e não diretamente do valor fiscal bruto.
 
-A correspondência funcional com `D1_CUSTO1` é forte, mas ainda deve ser confirmada no dicionário técnico quanto à identidade física com esse campo. Como a TES e o histórico SF4 estão vazios no recorte, não é possível determinar apenas com este arquivo quais parâmetros da SF4 produziram o valor.
+A correspondência funcional com `D1_CUSTO1` é forte, mas ainda deve ser confirmada no dicionário técnico quanto à identidade física com esse campo. A TES efetiva foi obtida posteriormente na consulta de documentos: os cinco documentos utilizaram a TES `265`.
 
-## 8. Conclusão provisória
+## 8. Regra reproduzida para a TES 265
+
+O registro local da SF4 para a TES `265` (filial-base `01`) apresenta os seguintes parâmetros relevantes:
+
+- código fiscal: `1101`;
+- calcula ICMS: `Sim`;
+- credita ICMS: `Sim`;
+- calcula IPI: `Sim`;
+- credita IPI: `Sim`;
+- PIS/COFINS: `Ambos`;
+- crédito de PIS/COFINS: `Credita`;
+- alíquota de PIS: `1,65%`;
+- alíquota de COFINS: `7,60%`;
+- atualização do estoque: `Sim`;
+- aplicação do crédito: `Fiscal/Estoque`.
+
+Com esses parâmetros, o custo total da primeira moeda observado na SD1 é reproduzido por:
+
+```text
+Custo Moeda1 total ≈ (Vlr.Total - Vlr.ICMS) × (1 - 1,65% - 7,60%)
+Custo Moeda1 unitário = Custo Moeda1 total / Quantidade
+```
+
+Ou, de forma equivalente:
+
+```text
+Custo Moeda1 total ≈ (Vlr.Total - Vlr.ICMS) × 0,9075
+```
+
+| Documento | Fórmula calculada | Custo Moeda1 exportado | Diferença |
+|---|---:|---:|---:|
+| 000102952 | R$ 164.673,94 | R$ 164.673,94 | R$ 0,00 |
+| 000102979 | R$ 51.881,64 | R$ 51.881,63 | R$ 0,01 |
+| 000103043 | R$ 17.260,89 | R$ 17.260,89 | R$ 0,00 |
+| 000103519 | R$ 156.327,45 | R$ 156.327,44 | R$ 0,01 |
+| 000104010 | R$ 121.967,19 | R$ 121.967,19 | R$ 0,00 |
+
+O IPI não aparece subtraído separadamente nessa reprodução porque a TES indica crédito de IPI; o resultado observado é explicado pela retirada do ICMS e pela redução de 9,25% correspondente a PIS + COFINS creditáveis. A diferença residual de R$ 0,01 decorre de arredondamento.
+
+Essa é uma reprodução empírica muito forte da regra aplicada ao caso, embora a identidade formal entre o rótulo exportado `Custo Moeda1` e o campo físico `D1_CUSTO1` ainda dependa do dicionário técnico.
+
+## 9. Conclusão provisória
 
 Para o produto `04088`, filial `0105`, armazém `20` e primeiro trimestre de 2025, a melhor explicação encontrada até agora é:
 
