@@ -130,3 +130,11 @@ Foi criada `docs/TABELA-VALIDACAO-FISCAL-CONTROLADORIA-2025Q1.md`, com resumo co
 ## Correção da conciliação de Autopeças — 23/11/2026
 
 Na preparação da tabela para Fiscal/Controladoria, foi identificada e corrigida uma omissão: o produto `100000142456` possui duas entradas em março de 2025, não apenas uma. São 48 unidades a R$ 420,35 e 80 unidades a R$ 507,00, totalizando 128 unidades, R$ 60.736,80 e custo médio ponderado de R$ 474,5063. A comparação correta com a SB9 de R$ 420,2450 resulta em diferença de 12,91% em março. Os relatórios e a tabela foram corrigidos antes da entrega.
+
+## Validação read-only da SF4/TES — 23/11/2026
+
+Foi analisado localmente o anexo `SF4-202610141550.csv` e registrada a conclusão em `docs/VALIDACAO-READONLY-SF4-TES-CASOS-2025Q1.md`. O arquivo possui 1.143 linhas válidas, 342 colunas e usa filiais-base de dois dígitos (`01`, `03`, etc.), enquanto os casos SD1 usam `0105` e `0303`.
+
+O CFOP `2102` do caso Autopeças não existe no cadastro SF4 anexado; portanto não foi possível localizar a TES correspondente. O CFOP `1101` do caso Indústria possui múltiplas TES candidatas (15 na filial-base `01` e 12 na `03`), incluindo regras diferentes para IPI, ICMS, atualização de estoque e custo de entrada. O CFOP, isoladamente, não identifica a TES efetivamente usada.
+
+A conclusão read-only é que a simulação TES não pode ser apresentada como reprodução do Protheus. A camada 1 continua sendo custo fiscal simples SD1/SF1; a camada 2 é apenas hipotética; e a SB9 permanece camada separada de custo médio/contábil registrado. Nenhum código funcional, banco, OneDrive, Homologação ou Produção foi alterado.
