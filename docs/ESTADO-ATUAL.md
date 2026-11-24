@@ -144,3 +144,11 @@ A conclusão read-only é que a simulação TES não pode ser apresentada como r
 Foi analisado o arquivo local `SD1-0101e0303.txt`, com 123.273 linhas, 359 colunas e filiais `0101` e `0303`; a filial `0105` não está presente. O cabeçalho possui `TES Selecion`, mas o campo está vazio nos documentos controlados da Autopeças. O campo `Custo Moeda1` está preenchido e é candidato a representar funcionalmente o custo da primeira moeda/D1_CUSTO1, sujeito a confirmação do layout Protheus.
 
 Nos documentos do produto focal da Autopeças 0303, o custo médio fiscal bruto foi R$ 420,3500 em janeiro e R$ 474,5063 em março. O custo médio derivado de `Custo Moeda1` foi R$ 368,4264 em janeiro e R$ 405,5945 em março, aproximando-se mais da SB9 (diferenças aproximadas de -4,05% e -3,49%). Essa evidência é material, mas não autoriza ainda a fórmula definitiva. Falta o recorte da filial 0105 e a confirmação formal da correspondência `Custo Moeda1`/`D1_CUSTO1`.
+
+## Validação da SD1 da Indústria — 24/11/2026
+
+Foi analisado `/home/ubuntu/upload/SD1-0105.txt`, SHA-256 `92bd495af3c5079ffed8d9c6d7246564c37deda77e6bea4a3a8f5389f4ff4a9e`, com 42.695.102 bytes e 359 colunas. O arquivo não trouxe o cabeçalho textual; o mapeamento posicional foi conferido contra a SD1 reduzida anterior.
+
+Para filial `0105`, produto `04088`, armazém `20`, CFOP `1101` e 2025Q1, o custo fiscal foi R$ 6,34 por unidade. O `Custo Moeda1` foi aproximadamente R$ 5,2100 por unidade, enquanto a SB9 apresentou R$ 5,2101 em janeiro, R$ 5,2298 em fevereiro e R$ 5,2253 em março. As diferenças entre `Custo Moeda1` e SB9 foram de -0,0010%, -0,3777% e -0,2919%.
+
+Nos cinco documentos controlados, `TES Selecion` e `ID Hist. SF4` permaneceram vazios. A evidência fortalece a hipótese de que `Custo Moeda1` seja a representação exportada do custo efetivo/D1_CUSTO1 que alimenta ou se aproxima do custo médio da SB9, mas a confirmação formal do layout e da TES ainda depende da Controladoria/Protheus.
