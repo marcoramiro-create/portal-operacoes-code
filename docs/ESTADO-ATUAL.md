@@ -138,3 +138,9 @@ Foi analisado localmente o anexo `SF4-202610141550.csv` e registrada a conclusã
 O CFOP `2102` do caso Autopeças não existe no cadastro SF4 anexado; portanto não foi possível localizar a TES correspondente. O CFOP `1101` do caso Indústria possui múltiplas TES candidatas (15 na filial-base `01` e 12 na `03`), incluindo regras diferentes para IPI, ICMS, atualização de estoque e custo de entrada. O CFOP, isoladamente, não identifica a TES efetivamente usada.
 
 A conclusão read-only é que a simulação TES não pode ser apresentada como reprodução do Protheus. A camada 1 continua sendo custo fiscal simples SD1/SF1; a camada 2 é apenas hipotética; e a SB9 permanece camada separada de custo médio/contábil registrado. Nenhum código funcional, banco, OneDrive, Homologação ou Produção foi alterado.
+
+## Validação da SD1 reduzida — 23/11/2026
+
+Foi analisado o arquivo local `SD1-0101e0303.txt`, com 123.273 linhas, 359 colunas e filiais `0101` e `0303`; a filial `0105` não está presente. O cabeçalho possui `TES Selecion`, mas o campo está vazio nos documentos controlados da Autopeças. O campo `Custo Moeda1` está preenchido e é candidato a representar funcionalmente o custo da primeira moeda/D1_CUSTO1, sujeito a confirmação do layout Protheus.
+
+Nos documentos do produto focal da Autopeças 0303, o custo médio fiscal bruto foi R$ 420,3500 em janeiro e R$ 474,5063 em março. O custo médio derivado de `Custo Moeda1` foi R$ 368,4264 em janeiro e R$ 405,5945 em março, aproximando-se mais da SB9 (diferenças aproximadas de -4,05% e -3,49%). Essa evidência é material, mas não autoriza ainda a fórmula definitiva. Falta o recorte da filial 0105 e a confirmação formal da correspondência `Custo Moeda1`/`D1_CUSTO1`.
