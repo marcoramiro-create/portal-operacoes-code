@@ -2,8 +2,8 @@
 
 **Data:** 24/11/2026  
 **Arquivo:** `/home/ubuntu/upload/SD1-0105.txt`  
-**SHA-256:** `92bd495af3c5079ffed8d9c6d7246564c37deda77e6bea4a3a8f5389f4ff4a9e`  
-**Tamanho:** 42.695.102 bytes  
+**SHA-256 da versão atualizada:** `6bc55b3630312fd0ccf70da279697e6e01d8a5315b11a849af58e34624b79a46`  
+**Tamanho da versão atualizada:** 42.699.244 bytes  
 **Status:** análise local; nenhum arquivo original, banco ou ambiente remoto alterado.
 
 ## 1. Estrutura encontrada
@@ -11,12 +11,12 @@
 - Arquivo com 359 colunas por linha.
 - Primeira linha contém a identificação `SD1`.
 - Segunda linha está vazia.
-- O arquivo não trouxe a linha de cabeçalho textual; a primeira linha de dados começa na terceira linha.
-- O mapeamento das colunas foi feito por posição, usando o cabeçalho da SD1 reduzida anterior, que possui a mesma largura de 359 colunas.
+- A linha de cabeçalho textual está presente na terceira linha; a primeira linha de dados começa na quarta linha.
+- Os registros foram reprocessados diretamente pelos nomes dos campos do próprio arquivo.
 - A filial observada é `0105`.
 - O período do arquivo contém registros de 2024 a 2026.
 
-Essa ausência do cabeçalho técnico deve ser corrigida em uma futura exportação, mas não impede a validação local porque a estrutura posicional foi conferida contra a SD1 reduzida anterior.
+O cabeçalho contém os campos necessários para a validação, incluindo `Filial`, `Produto`, `Quantidade`, `Vlr.Total`, `Cod. Fiscal`, `Documento`, `DT Emissao`, `Serie`, `Armazem`, `TES Selecion`, `ID Hist. SF4` e `Custo Moeda1`.
 
 ## 2. Caso controlado
 
@@ -43,7 +43,7 @@ Foram selecionadas as linhas com filial `0105`, produto `04088`, armazém `20` e
 | 02/2025 | 000103519 | 30.005 | R$ 6,34 | R$ 190.231,70 | R$ 156.327,44 | R$ 5,2100 | vazio |
 | 03/2025 | 000104010 | 23.410 | R$ 6,34 | R$ 148.419,40 | R$ 121.967,19 | R$ 5,2100 | vazio |
 
-Nos cinco documentos controlados, `TES Selecion` está vazio. Portanto, a TES efetivamente aplicada não pode ser identificada diretamente neste recorte. O campo `ID Hist. SF4` também está vazio.
+Nos cinco documentos controlados, `TES Selecion` está vazio. Portanto, a TES efetivamente aplicada não pode ser identificada diretamente neste recorte. O campo `ID Hist. SF4` também está vazio. Essa conclusão permanece mesmo após a leitura pelo cabeçalho textual correto.
 
 ## 4. Consolidação mensal da SD1
 
@@ -88,7 +88,7 @@ A evidência local indica três camadas distintas:
 
 O `Custo Moeda1` reproduz a SB9 com diferença residual muito pequena no trimestre analisado. Isso sustenta a hipótese de que o custo levado ao estoque deriva de um custo líquido/contábil registrado na SD1, e não diretamente do valor fiscal bruto.
 
-A correspondência funcional com `D1_CUSTO1` é forte, mas ainda deve ser confirmada no dicionário técnico ou em uma exportação que preserve os nomes físicos dos campos. Como a TES e o histórico SF4 estão vazios no recorte, não é possível determinar apenas com este arquivo quais parâmetros da SF4 produziram o valor.
+A correspondência funcional com `D1_CUSTO1` é forte, mas ainda deve ser confirmada no dicionário técnico quanto à identidade física com esse campo. Como a TES e o histórico SF4 estão vazios no recorte, não é possível determinar apenas com este arquivo quais parâmetros da SF4 produziram o valor.
 
 ## 8. Conclusão provisória
 
