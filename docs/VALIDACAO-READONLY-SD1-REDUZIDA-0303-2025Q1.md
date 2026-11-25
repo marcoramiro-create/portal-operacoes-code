@@ -80,3 +80,58 @@ A diferença entre o custo fiscal bruto e a SB9 era de aproximadamente 9,47% em 
 A SD1 reduzida trouxe uma evidência nova e relevante: o campo `Custo Moeda1` está preenchido e, nos casos controlados, aproxima-se muito mais da SB9 do que o valor fiscal bruto de `Vlr.Total / Quantidade`.
 
 A análise deve prosseguir em duas frentes: confirmar a correspondência `Custo Moeda1` ↔ `D1_CUSTO1` no layout Protheus e obter o recorte da filial `0105` com os documentos da Indústria. A fórmula definitiva ainda não deve ser aprovada sem validação de Fiscal/Controladoria.
+
+
+## Cálculo detalhado — documento 000007303, item 0002
+
+Para o item focal `TAMBOR DE FREIO 16,5X8 OUTBOARD`, foram utilizados os seguintes dados da SD1:
+
+| Campo | Valor |
+|---|---:|
+| Filial | `0303` |
+| Documento | `000007303` |
+| Item | `0002` |
+| Produto exportado | `1E+11` |
+| Quantidade | 64 |
+| Vlr. unitário | R$ 420,35 |
+| Vlr. total | R$ 26.902,40 |
+| TES (`Tipo Entrada`, primeira ocorrência do cabeçalho) | `101` |
+| Vlr. ICMS | R$ 1.883,16 |
+| Vlr. IPI | R$ 874,33 |
+| Base Imp. 5 / Base Imp. 6 | R$ 25.019,23 |
+| Custo Moeda1 | R$ 23.579,29 |
+
+A SF4 local da TES `101`, filial-base `03`, indica crédito de ICMS e crédito de PIS/COFINS, com PIS de `1,65%` e COFINS de `7,60%`. Para este registro, a base efetivamente usada pela composição é a `Base Imp. 5`/`Base Imp. 6`, que coincide, com arredondamento de centavos, com `Vlr.Total - Vlr.ICMS`.
+
+```text
+Base de custo = R$ 25.019,23
+
+PIS = R$ 25.019,23 × 1,65% = R$ 412,817295
+COFINS = R$ 25.019,23 × 7,60% = R$ 1.901,461480
+
+Custo Moeda1 calculado
+= Base de custo - PIS - COFINS + IPI
+= 25.019,23 - 412,817295 - 1.901,461480 + 874,33
+= R$ 23.579,281225
+≈ R$ 23.579,29
+```
+
+O valor exportado foi `R$ 23.579,29`, diferença inferior a `R$ 0,01` causada pelo arredondamento intermediário. O custo unitário é:
+
+```text
+R$ 23.579,29 / 64 = R$ 368,4264 por unidade
+```
+
+A fórmula reproduzida para este documento é, portanto:
+
+```text
+Custo Moeda1 = Base Imp. 5 - PIS - COFINS + IPI
+```
+
+ou, usando os campos aproximados da SD1:
+
+```text
+Custo Moeda1 ≈ (Vlr.Total - Vlr.ICMS) × 0,9075 + Vlr.IPI
+```
+
+A fórmula deve ser aplicada por TES e por item. Não se deve usar apenas o CFOP, pois o documento `000072236`, por exemplo, utiliza TES `120`, enquanto os itens analisados dos documentos `000007303` e `000007598` utilizam TES `101`.
