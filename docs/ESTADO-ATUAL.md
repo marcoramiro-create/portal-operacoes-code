@@ -151,3 +151,12 @@ Foi analisada a versão atualizada de `/home/ubuntu/upload/SD1-0105.txt`, SHA-25
 Para filial `0105`, produto `04088`, armazém `20`, CFOP `1101` e 2025Q1, o custo fiscal foi R$ 6,34 por unidade. O `Custo Moeda1` foi aproximadamente R$ 5,2100 por unidade, enquanto a SB9 apresentou R$ 5,2101 em janeiro, R$ 5,2298 em fevereiro e R$ 5,2253 em março. As diferenças entre `Custo Moeda1` e SB9 foram de -0,0010%, -0,3777% e -0,2919%.
 
 Nos cinco documentos controlados, `TES Selecion` e `ID Hist. SF4` permaneceram vazios na exportação reduzida, mas a consulta de documentos confirmou `D1_TES = 265` em todos. A SF4 local da TES 265 indica crédito de ICMS, crédito de IPI e crédito de PIS/COFINS, com PIS de 1,65% e COFINS de 7,60%. A fórmula `(Vlr.Total - Vlr.ICMS) * 0,9075` reproduziu o `Custo Moeda1` dos cinco documentos com diferença máxima de R$ 0,01, evidenciando a regra de composição do custo para este caso. A identidade formal entre o rótulo exportado e o campo físico `D1_CUSTO1` ainda depende do dicionário técnico.
+
+
+## Auditoria local do redutor SB9 — 02/12/2026
+
+A nova exportação corporativa foi confirmada em `SB9 - 202612021451.csv` (283 MB), junto com SB1, SBZ, SD1, SD2 e SF1 pós-fechamento. Os serviços `sb9-processor` e `sb9-vigia` permanecem pausados na VM.
+
+Foi criado o módulo isolado `scripts/sb9AuditReducer.ts`, que não acessa OneDrive, banco ou VM. Ele remove BOM somente da identificação do arquivo, lê UTF-8, preserva todas as colunas, mantém códigos como texto, processa a última linha, valida largura das linhas e gera SHA-256, contagens e ocorrências de notação científica sem inventar conversões. O teste `server/sb9AuditReducer.test.ts` cobre BOM/UTF-8, zeros e sufixos, notação científica, linhas inválidas e arquivo sem quebra final.
+
+Validação local: 4 testes do redutor passaram e `pnpm exec tsc --noEmit --pretty false` passou. A execução remota ainda não foi feita; falta comparar o relatório com a nova SB9 real e revisar a integração do vigia antes de qualquer instalação ou reativação.
