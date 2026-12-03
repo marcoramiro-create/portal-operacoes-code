@@ -160,3 +160,11 @@ A nova exportação corporativa foi confirmada em `SB9 - 202612021451.csv` (283 
 Foi criado o módulo isolado `scripts/sb9AuditReducer.ts`, que não acessa OneDrive, banco ou VM. Ele remove BOM somente da identificação do arquivo, lê UTF-8, preserva todas as colunas, mantém códigos como texto, processa a última linha, valida largura das linhas e gera SHA-256, contagens e ocorrências de notação científica sem inventar conversões. O teste `server/sb9AuditReducer.test.ts` cobre BOM/UTF-8, zeros e sufixos, notação científica, linhas inválidas e arquivo sem quebra final.
 
 Validação local: 4 testes do redutor passaram e `pnpm exec tsc --noEmit --pretty false` passou. A execução remota ainda não foi feita; falta comparar o relatório com a nova SB9 real e revisar a integração do vigia antes de qualquer instalação ou reativação.
+
+## Novo redutor em lote — 03/12/2026
+
+Foi criado o `scripts/protheusBatchReducer.ts`, redutor local em streaming para `SB1`, `SBZ`, `SB9`, `SF1`, `SD1`, `SD2` e `SF2`. A seleção usa os schemas já registrados em `server/onedriveSummarySchemas.ts`; colunas fora do schema são descartadas somente na saída reduzida e ficam registradas no relatório. Códigos permanecem textuais, linhas com largura inválida são rejeitadas e contabilizadas, e valores recebidos em notação científica são preservados e auditados, sem conversão inventada.
+
+O teste `server/protheusBatchReducer.test.ts` cobre seleção de colunas, BOM, códigos com zeros/sufixos, `E+11` recebido e linha inválida. Os 7 testes focados (novo redutor e auditoria SB9) e o TypeScript passaram. A execução read-only sobre `/home/ubuntu/upload/SB9-resumida.csv` processou 1.556.669 linhas, rejeitou zero, encontrou zero códigos em notação científica e não alterou a origem. A cópia local é de 23/11/2026 e não substitui a exportação corporativa de 02/12.
+
+O redutor ainda não foi instalado na VM, não acessa OneDrive ou banco automaticamente e os serviços remotos continuam pausados.
