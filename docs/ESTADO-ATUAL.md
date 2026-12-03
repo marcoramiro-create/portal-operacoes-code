@@ -168,3 +168,11 @@ Foi criado o `scripts/protheusBatchReducer.ts`, redutor local em streaming para 
 O teste `server/protheusBatchReducer.test.ts` cobre seleção de colunas, BOM, códigos com zeros/sufixos, `E+11` recebido e linha inválida. Os 7 testes focados (novo redutor e auditoria SB9) e o TypeScript passaram. A execução read-only sobre `/home/ubuntu/upload/SB9-resumida.csv` processou 1.556.669 linhas, rejeitou zero, encontrou zero códigos em notação científica e não alterou a origem. A cópia local é de 23/11/2026 e não substitui a exportação corporativa de 02/12.
 
 O redutor ainda não foi instalado na VM, não acessa OneDrive ou banco automaticamente e os serviços remotos continuam pausados.
+
+## Ampliação do schema da SB9 — 03/12/2026
+
+Confirmado que o Portal já possui a operação de redução via `scripts/protheusSummaryUpload.ts`, acionada pela tela de Fontes Protheus e alimentada diretamente pelo OneDrive. A SB9 não precisa ser baixada manualmente para ser reduzida.
+
+O schema compartilhado da SB9 foi ampliado, preservando as colunas já utilizadas e acrescentando os campos confirmados no dicionário e necessários para a reprodução/auditoria do custo: `C Unit 2a M`, `C Unit 3a M`, `C Unit 4a M`, `C Unit 5a M` e `R Unitario`. Esses campos passaram a ser obrigatórios para impedir uma redução silenciosa com leiaute incompleto. A alteração serve tanto ao botão operacional do Portal quanto ao redutor local em streaming, pois ambos consultam `server/onedriveSummarySchemas.ts`.
+
+Foram atualizados os fixtures dos testes do escritor e do redutor. Os testes focados (`onedriveSummaryWriter`, `protheusBatchReducer` e `sb9AuditReducer`) passaram: 24 testes; `pnpm exec tsc --noEmit --pretty false` e `git diff --check` também passaram. Nenhuma redução foi acionada, nenhum arquivo do OneDrive foi substituído e nenhum ambiente remoto foi alterado.

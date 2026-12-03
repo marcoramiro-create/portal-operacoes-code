@@ -43,14 +43,17 @@ describe("protheusBatchReducer", () => {
     const dir = await mkdtemp(join(tmpdir(), "protheus-reducer-"));
     const source = join(dir, "SB9 - teste.csv");
     const output = join(dir, "out");
-    await writeFile(source, "Filial;Produto;Armazem;Data Saldo;C Unit 1a M;Qtd.Inic.Mes;Sld.Ini.Mes;Grupo;Cod. Produto;Custo Stand.\n0101;ABC;01;31/01/2026;1;2;2;0001;ABC;0\n0101;DEF;01;28/02/2026;1\n0101;GHI;01;31/03/2026;1;2;2;0001;GHI;0", "utf8");
+    await writeFile(source, "Filial;Produto;Armazem;Data Saldo;C Unit 1a M;C Unit 2a M;C Unit 3a M;C Unit 4a M;C Unit 5a M;Qtd.Inic.Mes;Sld.Ini.Mes;Grupo;Cod. Produto;Custo Stand.;R Unitario\n0101;ABC;01;31/01/2026;1;2;3;4;5;2;2;0001;ABC;0;9\n0101;DEF;01;28/02/2026;1\n0101;GHI;01;31/03/2026;1;2;3;4;5;2;2;0001;GHI;0;9", "utf8");
 
     const report = await reduceProtheusFile({ source: "SB9", sourceFile: source, outputDirectory: output });
+    const csv = await readFile(report.outputFile, "utf8");
 
     expect(report.sourceRows).toBe(3);
     expect(report.validRows).toBe(2);
     expect(report.skippedRows).toBe(1);
     expect(report.issues.some(issue => issue.code === "INVALID_ROW_WIDTH")).toBe(true);
+    expect(csv.split("\n")[0]).toContain("C Unit 2a M");
+    expect(csv).toContain("1;2;3;4;5;2;2;0001;ABC;0;9");
     await rm(dir, { recursive: true, force: true });
   });
 });
