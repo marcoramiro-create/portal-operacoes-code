@@ -182,3 +182,9 @@ Foram atualizados os fixtures dos testes do escritor e do redutor. Os testes foc
 Foi decidido que a SB9 não deve carregar as colunas `C Unit 2a M`, `C Unit 3a M`, `C Unit 4a M` e `C Unit 5a M`, pois o projeto utilizará somente `C Unit 1a M` como custo mensal da SB9. `R Unitario` foi mantido por enquanto para auditoria e comparação, junto com filial, produto, armazém, data, quantidades, grupo, código do produto e custo standard.
 
 O schema central e os testes foram ajustados localmente. A nova seleção ainda não foi publicada no OneDrive nem levada à Homologação. As demais tabelas continuam com a seleção existente até a revisão funcional das colunas de entradas, saídas, cadastros, TES e cruzamentos.
+
+## Segunda depuração funcional dos redutores — 04/12/2026
+
+Foi criada a proposta `docs/PROPOSTA-SELECAO-COLUNAS-REDUTORES.md`, separando as colunas por chave, cálculo, filtro, classificação e auditoria. A proposta preserva campos de TES/CFOP, custo de entrada, quantidade, fornecedor, cliente, filial, armazém e documentos, mas remove campos cadastrais e operacionais sem uso atual.
+
+Nesta etapa a proposta é documental e read-only. Nenhuma tabela adicional foi reduzida e nenhuma fonte original do OneDrive foi alterada. Antes de aplicar a seleção às demais tabelas, devem ser conferidos os cabeçalhos reais pós-fechamento e as chaves SF1–SD1/SF2–SD2.
