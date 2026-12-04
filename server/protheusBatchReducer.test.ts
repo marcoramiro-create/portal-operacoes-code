@@ -52,8 +52,9 @@ describe("protheusBatchReducer", () => {
     expect(report.validRows).toBe(2);
     expect(report.skippedRows).toBe(1);
     expect(report.issues.some(issue => issue.code === "INVALID_ROW_WIDTH")).toBe(true);
-    expect(csv.split("\n")[0]).toContain("C Unit 2a M");
-    expect(csv).toContain("1;2;3;4;5;2;2;0001;ABC;0;9");
+    expect(csv.split("\n")[0]).toContain("C Unit 1a M");
+    expect(csv.split("\n")[0]).not.toContain("C Unit 2a M");
+    expect(csv).toContain("1;2;2;0001;ABC;0;9");
     await rm(dir, { recursive: true, force: true });
   });
 });

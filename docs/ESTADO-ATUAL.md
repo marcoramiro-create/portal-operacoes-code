@@ -176,3 +176,9 @@ Confirmado que o Portal já possui a operação de redução via `scripts/prothe
 O schema compartilhado da SB9 foi ampliado, preservando as colunas já utilizadas e acrescentando os campos confirmados no dicionário e necessários para a reprodução/auditoria do custo: `C Unit 2a M`, `C Unit 3a M`, `C Unit 4a M`, `C Unit 5a M` e `R Unitario`. Esses campos passaram a ser obrigatórios para impedir uma redução silenciosa com leiaute incompleto. A alteração serve tanto ao botão operacional do Portal quanto ao redutor local em streaming, pois ambos consultam `server/onedriveSummarySchemas.ts`.
 
 Foram atualizados os fixtures dos testes do escritor e do redutor. Os testes focados (`onedriveSummaryWriter`, `protheusBatchReducer` e `sb9AuditReducer`) passaram: 24 testes; `pnpm exec tsc --noEmit --pretty false` e `git diff --check` também passaram. Nenhuma redução foi acionada, nenhum arquivo do OneDrive foi substituído e nenhum ambiente remoto foi alterado.
+
+## Revisão da seleção de colunas — 04/12/2026
+
+Foi decidido que a SB9 não deve carregar as colunas `C Unit 2a M`, `C Unit 3a M`, `C Unit 4a M` e `C Unit 5a M`, pois o projeto utilizará somente `C Unit 1a M` como custo mensal da SB9. `R Unitario` foi mantido por enquanto para auditoria e comparação, junto com filial, produto, armazém, data, quantidades, grupo, código do produto e custo standard.
+
+O schema central e os testes foram ajustados localmente. A nova seleção ainda não foi publicada no OneDrive nem levada à Homologação. As demais tabelas continuam com a seleção existente até a revisão funcional das colunas de entradas, saídas, cadastros, TES e cruzamentos.
