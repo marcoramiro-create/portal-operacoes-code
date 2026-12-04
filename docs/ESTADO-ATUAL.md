@@ -190,3 +190,9 @@ Foi criada a proposta `docs/PROPOSTA-SELECAO-COLUNAS-REDUTORES.md`, separando as
 Nesta etapa a proposta é documental e read-only. Nenhuma tabela adicional foi reduzida e nenhuma fonte original do OneDrive foi alterada. Antes de aplicar a seleção às demais tabelas, devem ser conferidos os cabeçalhos reais pós-fechamento e as chaves SF1–SD1/SF2–SD2.
 
 Foi preparado o utilitário read-only `scripts/validar-cabecalhos-onedrive-20261204-1658.ts`. Ele localiza o arquivo original mais novo de cada tabela configurada, lê somente a faixa inicial por streaming, identifica a linha de cabeçalho e informa colunas ausentes. Não grava no OneDrive, não reduz arquivos e não altera banco.
+
+## Validação dos cabeçalhos reais — 04/12/2026 17:17
+
+O resultado da execução foi registrado em `docs/VALIDACAO-CABECALHOS-ONEDRIVE-20261204-1717.md`. Os arquivos originais foram encontrados na pasta `Cadastros`, com cabeçalho na linha 3. A SD1 confirmou `Custo Moeda1`; `Qtd Entregue` não existe. A SD2 não possui `Vendedor`; a SF2 possui `Filial`; e vários campos propostos de SA1, SA2, SA4, SB1, SB5, SBZ e SF4 não existem no leiaute real.
+
+Os schemas foram ajustados localmente para remover campos ausentes e incluir `Custo Moeda1` na SD1 e `Filial` na SF2. Testes focados, TypeScript e `git diff --check` passaram. Nenhuma nova redução, publicação no OneDrive, migração, alteração de banco ou deploy remoto foi executado.

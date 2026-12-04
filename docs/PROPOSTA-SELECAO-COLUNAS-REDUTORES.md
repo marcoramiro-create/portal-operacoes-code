@@ -407,3 +407,11 @@ Permanece sem redução configurada até existir uma definição funcional dos c
 4. Confirmar se `R Unitario` continuará sendo usado apenas para auditoria da SB9.
 5. Executar os redutores em modo local/read-only e comparar contagem, largura, campos ausentes e ocorrências de notação científica.
 6. Somente depois atualizar o schema central e publicar as reduções no OneDrive.
+
+## Atualização após validação real — 04/12/2026 17:17
+
+A validação read-only dos arquivos pós-fechamento confirmou que parte da seleção acima era apenas proposta e não corresponde exatamente aos nomes/colunas exportados. A seleção efetiva passou a ser a definida em `server/onedriveSummarySchemas.ts` e detalhada em `docs/VALIDACAO-CABECALHOS-ONEDRIVE-20261204-1717.md`.
+
+As principais correções foram: incluir `Custo Moeda1` na SD1; incluir `Filial` na SF2; remover `Qtd Entregue` da SD1, `Vendedor` da SD2, `E-Mail` e `Status` da SA1, `Endereço` e `Municipio` da SA2, `End. Padrão` da SA4, `Comprador` da SB1, os cinco campos de classificação ausentes da SB5, os três campos de classificação ausentes da SBZ e os oito flags ausentes da SF4. A SB9 permanece somente com `C Unit 1a M` entre os custos unitários.
+
+Enquanto não houver um de-para oficial para nomes com encoding divergente, não serão incluídos no schema nomes apenas aproximados, pois o writer preencheria esses campos com strings vazias. A proposta original permanece como referência funcional; o relatório datado e o schema central são a fonte de verdade para a próxima redução.
