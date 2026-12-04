@@ -188,3 +188,5 @@ O schema central e os testes foram ajustados localmente. A nova seleção ainda 
 Foi criada a proposta `docs/PROPOSTA-SELECAO-COLUNAS-REDUTORES.md`, separando as colunas por chave, cálculo, filtro, classificação e auditoria. A proposta preserva campos de TES/CFOP, custo de entrada, quantidade, fornecedor, cliente, filial, armazém e documentos, mas remove campos cadastrais e operacionais sem uso atual.
 
 Nesta etapa a proposta é documental e read-only. Nenhuma tabela adicional foi reduzida e nenhuma fonte original do OneDrive foi alterada. Antes de aplicar a seleção às demais tabelas, devem ser conferidos os cabeçalhos reais pós-fechamento e as chaves SF1–SD1/SF2–SD2.
+
+Foi preparado o utilitário read-only `scripts/validar-cabecalhos-onedrive-20261204-1658.ts`. Ele localiza o arquivo original mais novo de cada tabela configurada, lê somente a faixa inicial por streaming, identifica a linha de cabeçalho e informa colunas ausentes. Não grava no OneDrive, não reduz arquivos e não altera banco.
