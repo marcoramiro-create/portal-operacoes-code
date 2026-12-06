@@ -196,3 +196,9 @@ Foi preparado o utilitário read-only `scripts/validar-cabecalhos-onedrive-20261
 O resultado da execução foi registrado em `docs/VALIDACAO-CABECALHOS-ONEDRIVE-20261204-1717.md`. Os arquivos originais foram encontrados na pasta `Cadastros`, com cabeçalho na linha 3. A SD1 confirmou `Custo Moeda1`; `Qtd Entregue` não existe. A SD2 não possui `Vendedor`; a SF2 possui `Filial`; e vários campos propostos de SA1, SA2, SA4, SB1, SB5, SBZ e SF4 não existem no leiaute real.
 
 Os schemas foram ajustados localmente para remover campos ausentes e incluir `Custo Moeda1` na SD1 e `Filial` na SF2. Testes focados, TypeScript e `git diff --check` passaram. Nenhuma nova redução, publicação no OneDrive, migração, alteração de banco ou deploy remoto foi executado.
+
+## Validação read-only das saídas reduzidas — 06/12/2026 16:41
+
+Foi preparado `scripts/validar-reduzidas-onedrive-20261206-1641.ts`. O utilitário localiza os arquivos `*-resumida.csv` nas pastas configuradas, lê os conteúdos por streaming e informa cabeçalho, contagem de registros, largura inválida, células em notação científica, colunas obrigatórias ausentes e colunas inesperadas. Ele não faz upload, exclusão, substituição, migração ou gravação de dados.
+
+A execução precisa ocorrer na VM de Homologação, onde estão a conexão autenticada do OneDrive e o ambiente efetivo do Portal. O script foi preparado localmente para ser levado por branch/pacote e executado como diagnóstico read-only.
