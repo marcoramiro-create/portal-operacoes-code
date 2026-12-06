@@ -202,3 +202,14 @@ Os schemas foram ajustados localmente para remover campos ausentes e incluir `Cu
 Foi preparado `scripts/validar-reduzidas-onedrive-20261206-1641.ts`. O utilitário localiza os arquivos `*-resumida.csv` nas pastas configuradas, lê os conteúdos por streaming e informa cabeçalho, contagem de registros, largura inválida, células em notação científica, colunas obrigatórias ausentes e colunas inesperadas. Ele não faz upload, exclusão, substituição, migração ou gravação de dados.
 
 A execução precisa ocorrer na VM de Homologação, onde estão a conexão autenticada do OneDrive e o ambiente efetivo do Portal. O script foi preparado localmente para ser levado por branch/pacote e executado como diagnóstico read-only.
+
+
+## Primeira camada funcional de custo de entrada de Autopeças — 06/12/2026 17:09 (horário de Brasília)
+
+Foi criado o módulo puro `server/autoPartsEntryCost.ts`, sem acesso a banco, OneDrive ou ambientes remotos. Ele formaliza a primeira regra funcional para a filial 0303: aceita somente os CFOPs de entrada aprovados (`1101`, `1102`, `1117`, `1401`, `1403`, `1922`, `2102`, `2403`), usa a data efetiva de entrada já resolvida pelo cruzamento SD1/SF1, preserva códigos como texto e calcula `valor válido das entradas / quantidade válida das entradas` por mês, filial, armazém, agregado e produto.
+
+A camada também registra CFOPs encontrados, linhas rejeitadas, duplicidades documentais e motivos de auditoria. A deduplicação usa filial, documento, série, produto, item e fornecedor; a SB9 não participa do cálculo. O contrato foi desenhado para receber a amarração do agregado proveniente da SB1 e a disponibilidade por filial proveniente da SBZ, sem criar cadastros paralelos.
+
+Foram adicionados quatro testes em `server/autoPartsEntryCost.test.ts`, cobrindo média ponderada, CFOP fora do escopo, preservação textual/deduplicação e filtros de filial/agregado. Resultado local: 4 testes aprovados, `pnpm exec tsc --noEmit` aprovado e `git diff --check` aprovado.
+
+Esta etapa ainda não liga o módulo ao router/tela, não cria migração, não importa as tabelas reduzidas e não altera Homologação, Produção, OneDrive ou banco. O próximo passo seguro é adaptar um leitor read-only dos lotes operacionais SD1/SF1/SB1/SBZ/SF4 para produzir o contrato acima e conciliar novamente o caso já conhecido da filial 0303 antes de expor a consulta na tela.
