@@ -213,3 +213,11 @@ A camada também registra CFOPs encontrados, linhas rejeitadas, duplicidades doc
 Foram adicionados quatro testes em `server/autoPartsEntryCost.test.ts`, cobrindo média ponderada, CFOP fora do escopo, preservação textual/deduplicação e filtros de filial/agregado. Resultado local: 4 testes aprovados, `pnpm exec tsc --noEmit` aprovado e `git diff --check` aprovado.
 
 Esta etapa ainda não liga o módulo ao router/tela, não cria migração, não importa as tabelas reduzidas e não altera Homologação, Produção, OneDrive ou banco. O próximo passo seguro é adaptar um leitor read-only dos lotes operacionais SD1/SF1/SB1/SBZ/SF4 para produzir o contrato acima e conciliar novamente o caso já conhecido da filial 0303 antes de expor a consulta na tela.
+
+## Confirmação das fontes atuais e parser fiscal — 07/12/2026 08:56 (horário de Brasília)
+
+O OneDrive autenticado confirmou as versões reduzidas atuais, todas modificadas em 06/12/2026, sem usar as cópias locais antigas de 23/11: `SD1-resumida.csv` (41,8 MB; 16:29:22), `SF1-resumida.csv` (11,6 MB; 16:32:07), `SB1-resumida.csv` (11,4 MB; 16:24:55), `SBZ-resumida.csv` (29,6 MB; 16:38:04) e `SF4-resumida.csv` (173 KB; 16:38:22). Os arquivos originais do OneDrive não foram alterados e os dados ainda não foram gravados no banco.
+
+Foi criado `server/autoPartsEntrySourceParsers.ts`, parser específico das reduzidas SD1/SF1/SF4. Ele preserva códigos como texto, registra linhas rejeitadas e duplicidades, resolve a data efetiva priorizando `SF1.Dt. Receb.`, cruza TES/CFOP com SF4 e registra explicitamente `SD1_SEM_SF1`, `SD1_SEM_TES`, `SD1_SEM_CFOP` e `TES_SEM_SF4`, sem substituir silenciosamente a fonte fiscal por SB9. Foram adicionados três testes em `server/autoPartsEntrySourceParsers.test.ts` para cabeçalho real, data efetiva e auditoria de correspondências.
+
+Validação local desta etapa: 7 testes focados aprovados (`autoPartsEntryCost` e parser fiscal), `pnpm exec tsc --noEmit --pretty false` aprovado e `git diff --check` aprovado. O parser ainda não foi ligado ao router/tela nem executado em Homologação; a próxima ação controlada é executar a prévia no ambiente de Homologação sobre essas cinco versões, antes de qualquer materialização.
