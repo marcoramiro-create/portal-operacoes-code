@@ -16,8 +16,16 @@
 // viável" (pecar pelo excesso, não pela escassez). Colunas com os
 // NOMES EXATOS dos cabeçalhos da exportação Protheus de 08/11.
 // SB2 segue VAZIO de propósito: sem especificação ainda.
+//
+// ALTERAÇÃO 14/12/2026 (decisão do Marco em 10/12/2026):
+// SD1 — "Cod. Fiscal" e "Tipo Entrada" promovidas de columns para
+// requiredColumns. Sem elas a redução gera arquivo inutilizável:
+// o motor de custo de entrada rejeita 100% das linhas como
+// CFOP_NAO_APROVADO e, pela regra "item sem NF no período
+// desaparece", os itens somem da tela. Agora a redução FALHA ALTO
+// com HEADER_NOT_FOUND na origem, em vez de produzir arquivo vazio
+// de CFOP silenciosamente.
 // ============================================================
-
 export type ProductCode =
   | "SB9"
   | "SB2"
@@ -35,7 +43,6 @@ export type ProductCode =
   | "SF1"
   | "SF2"
   | "SF4";
-
 export type ProductSchema = {
   /** Subpasta no OneDrive, relativa à raiz do drive. Ex.: "Cadastros/SB9_REDUZIDAS" */
   folder: string;
@@ -46,7 +53,6 @@ export type ProductSchema = {
   /** Subconjunto de columns que DEVE existir no original. Ausência = erro explícito. */
   requiredColumns: string[];
 };
-
 /**
  * Mapa de schemas por produto.
  *
@@ -85,10 +91,8 @@ export const SUMMARY_SCHEMAS: Record<ProductCode, ProductSchema> = {
       "R Unitario",
     ],
   },
-
   // ─── A PREENCHER ────────────────────────────────────────
   SB2: { folder: "", fileName: "", columns: [], requiredColumns: [] },
-
   // ─── MOVIMENTOS ─────────────────────────────────────────
   SC7: {
     folder: "Cadastros/SC7_REDUZIDAS",
@@ -115,7 +119,13 @@ export const SUMMARY_SCHEMAS: Record<ProductCode, ProductSchema> = {
       "Peso total", "Vlr. Frete", "Vlr. Seguro", "Vlr. Despesa",
       "Num.Sequenc.", "Custo Moeda1", "Status Serv.",
     ],
-    requiredColumns: ["Filial", "Item NF", "Produto", "Quantidade", "Documento", "DT Emissao", "Forn/Cliente", "Loja"],
+    // 14/12/2026: "Cod. Fiscal" e "Tipo Entrada" passam a ser obrigatórias
+    // (decisão do Marco, 10/12/2026). As 8 anteriores permanecem exigidas.
+    requiredColumns: [
+      "Filial", "Item NF", "Produto", "Quantidade", "Documento", "DT Emissao",
+      "Forn/Cliente", "Loja",
+      "Cod. Fiscal", "Tipo Entrada",
+    ],
   },
   SD2: {
     folder: "Cadastros/SD2_REDUZIDAS",
@@ -152,7 +162,6 @@ export const SUMMARY_SCHEMAS: Record<ProductCode, ProductSchema> = {
     ],
     requiredColumns: ["Filial", "Numero", "Serie Docto.", "DT Emissao", "Cliente", "Loja"],
   },
-
   // ─── CADASTROS ──────────────────────────────────────────
   SA1: {
     folder: "Cadastros/SA1_REDUZIDAS",
@@ -250,7 +259,6 @@ export const SUMMARY_SCHEMAS: Record<ProductCode, ProductSchema> = {
     ],
     requiredColumns: ["Filial", "Codigo"],
   },
-
   // ─── CLASSIFICAÇÃO OPERACIONAL ──────────────────────
   SF4: {
     folder: "Cadastros/SF4_REDUZIDAS",
@@ -265,13 +273,11 @@ export const SUMMARY_SCHEMAS: Record<ProductCode, ProductSchema> = {
     requiredColumns: ["Filial", "Cod. do Tipo", "Tipo do TES"],
   },
 };
-
 /** Retorna true se o produto tem schema configurado (columns não vazio). */
 export function isProductConfigured(product: ProductCode): boolean {
   const schema = SUMMARY_SCHEMAS[product];
   return Boolean(schema && schema.columns.length > 0 && schema.folder && schema.fileName);
 }
-
 /** Lança erro descritivo se o produto não estiver configurado. */
 export function assertProductConfigured(product: ProductCode): ProductSchema {
   const schema = SUMMARY_SCHEMAS[product];
