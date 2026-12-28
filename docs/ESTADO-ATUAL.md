@@ -1,8 +1,17 @@
 # Estado atual — Portal de Operações
 
-**Atualizado em:** 23/11/2026 20:17 (horário de Brasília)
+**Atualizado em:** 28/12/2026 11:31 (horário de Brasília)
 **Branch de trabalho:** `chore/sincronizacao-github`
 **Objetivo desta etapa:** preparar a sincronização entre GitHub, sandbox, Oracle e computador, sem alterar bancos, OneDrive, Homologação ou Produção.
+
+## Resumo — 28/12/2026
+
+| Frente | Onde estamos | Próxima ação |
+|---|---|---|
+| Ingestão SD1/SF1 | Código pronto e testado (12 testes). Reduzidas ainda não gravadas no banco | Carregar SD1-resumida.csv e SF1-resumida.csv em Homologação e conferir a prévia |
+| Custo de entrada Autopeças | `calculateAutoPartsEntryCost` e parser fiscal prontos; falta gravar os fatos | Definir o read model de fatos de entrada (PLANO-MESTRE §12, item 6) |
+| Base mensal da Indústria | Implementação local de 02/11; instalação na VM não confirmada neste chat | Conferir na VM se a base está publicada |
+| Documentação | 32 documentos em `docs/`; diário parado em 07/12 | Este bloco + `README.md` + decisão de 28/12 |
 
 ## Repositório oficial escolhido
 
@@ -221,3 +230,22 @@ O OneDrive autenticado confirmou as versões reduzidas atuais, todas modificadas
 Foi criado `server/autoPartsEntrySourceParsers.ts`, parser específico das reduzidas SD1/SF1/SF4. Ele preserva códigos como texto, registra linhas rejeitadas e duplicidades, resolve a data efetiva priorizando `SF1.Dt. Receb.`, cruza TES/CFOP com SF4 e registra explicitamente `SD1_SEM_SF1`, `SD1_SEM_TES`, `SD1_SEM_CFOP` e `TES_SEM_SF4`, sem substituir silenciosamente a fonte fiscal por SB9. Foram adicionados três testes em `server/autoPartsEntrySourceParsers.test.ts` para cabeçalho real, data efetiva e auditoria de correspondências.
 
 Validação local desta etapa: 7 testes focados aprovados (`autoPartsEntryCost` e parser fiscal), `pnpm exec tsc --noEmit --pretty false` aprovado e `git diff --check` aprovado. O parser ainda não foi ligado ao router/tela nem executado em Homologação; a próxima ação controlada é executar a prévia no ambiente de Homologação sobre essas cinco versões, antes de qualquer materialização.
+
+## Ingestão das reduzidas SD1/SF1 — 10/12 a 28/12/2026
+**Objetivo:** permitir que as reduzidas fiscais SD1/SF1 entrem no banco como lote operacional.
+**Fonte de referência:** SD1-resumida.csv e SF1-resumida.csv no OneDrive (06/12/2026, 16:29 e 16:32).
+
+- 10/12 — `server/operationalImportRouter.ts` recebeu `previewSd1`, `previewSf1`, `importSd1`, `importSf1`.
+  Cada reduzida grava seu próprio lote com `source_kind` próprio ("SD1"/"SF1"); o vínculo SD1×SF1 é
+  resolvido na leitura (`resolveFiscalEntries`), não na escrita.
+- 14/12 — Migration do CHECK de `source_kind` aplicada em Homologação. SD1/SF1 incluídas em
+  `OPERATIONAL_SOURCE_KINDS`. `requiredColumns` da SD1 passou a exigir `Cod. Fiscal` e `Tipo Entrada`.
+- 16/12 — Teste de agrupamento por item (`autoPartsEntryCost.grouping.test.ts`, 4 casos):
+  mesmo produto, dois itens na mesma nota → agrupar e somar; `itemNumber` igual → DUPLICIDADE.
+- 28/12 — Teste do reader atualizado (compara com `OPERATIONAL_SOURCE_KINDS`, 2 casos).
+  Commits `d65aa73` e `1fe7220` na `main`, aplicados na VM por fast-forward.
+  Tentativa de criar dois itens de menu para SD1/SF1 foi revertida: as reduzidas já são reconhecidas
+  pelo OneDrive e não devem ter tela própria; a via de entrada futura é a ingestão automática.
+
+**Situação em 28/12/2026:** o caminho de ingestão está pronto e testado; as reduzidas SD1/SF1
+ainda NÃO foram gravadas no banco.
