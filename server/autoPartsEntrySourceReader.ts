@@ -1,4 +1,5 @@
 import type { Client } from "pg";
+import { normalizeProductCode } from "./operationalNormalization";
 import type { AutoPartsEntryRow } from "./autoPartsEntryCost";
 
 export type AutoPartsEntryReaderOptions = {
@@ -25,7 +26,7 @@ type Queryable = Pick<Client, "query">;
  *   branch_code                 -> branchCode
  *   warehouse_code              -> warehouseCode
  *   product_code                -> productCode
- *   products/product_aggregate_members -> aggregateCode (SB1; não vem da SD1)
+ *   SB1 (products -> product_aggregate_members -> product_aggregates) -> aggregateCode
  *   SF1.event_date ?? SD1.event_date -> effectiveDate (data efetiva de entrada)
  *   invoice_number              -> invoiceNumber
  *   invoice_series              -> invoiceSeries
@@ -38,6 +39,10 @@ type Queryable = Pick<Client, "query">;
  *
  * Chave SD1 x SF1: filial | documento | série | fornecedor | loja
  * (a mesma de resolveFiscalEntries em autoPartsEntrySourceParsers.ts).
+ *
+ * O agregado vem do cadastro SB1 (não da SD1). O vínculo é feito pelo
+ * código de produto NORMALIZADO (sem zero à esquerda), porque products
+ * guarda o código cru da SB1 e a SD1 guarda o normalizado.
  */
 const READ_ROWS_SQL = `
 with sf1 as (
@@ -49,7 +54,7 @@ select r.source_row_number as "sourceRowNumber",
        coalesce(r.branch_code, '') as "branchCode",
        coalesce(r.warehouse_code, '') as "warehouseCode",
        coalesce(r.product_code, '') as "productCode",
-       coalesce(agg.aggregate_code, r.aggregate_product_code, '') as "aggregateCode",
+       coalesce(r.aggregate_product_code, '') as "aggregateCodeFromRow",
        coalesce(s.event_date, r.event_date)::text as "effectiveDate",
        coalesce(r.invoice_number, '') as "invoiceNumber",
        coalesce(r.invoice_series, '') as "invoiceSeries",
@@ -69,24 +74,29 @@ select r.source_row_number as "sourceRowNumber",
    and s.invoice_series is not distinct from r.invoice_series
    and s.supplier_code is not distinct from r.supplier_code
    and s.supplier_store is not distinct from r.supplier_store
-  left join public.products p
-    on p.product_code = r.product_code
-  left join lateral (
-    select a.aggregate_code
-      from public.product_aggregate_members m
-      join public.product_aggregates a on a.id = m.aggregate_id
-     where m.product_id = p.id
-       and m.active = true
-     order by m.valid_to nulls first
-     limit 1
-  ) agg on true
  where r.batch_id = $1
+`;
+
+const READ_AGGREGATES_SQL = `
+select p.product_code as "productCode",
+       a.aggregate_code as "aggregateCode"
+  from public.product_aggregate_members m
+  join public.products p on p.id = m.product_id
+  join public.product_aggregates a on a.id = m.aggregate_id
+ where m.active = true
 `;
 
 export async function readAutoPartsEntryRows(
   client: Queryable,
   options: AutoPartsEntryReaderOptions,
 ): Promise<AutoPartsEntryReadResult> {
+  // Mapa produto -> agregado pelo código normalizado (products guarda o cru).
+  const aggregateRows = await client.query<{ productCode: string; aggregateCode: string }>(READ_AGGREGATES_SQL);
+  const aggregateByProduct = new Map<string, string>();
+  for (const row of aggregateRows.rows) {
+    aggregateByProduct.set(normalizeProductCode(row.productCode), row.aggregateCode);
+  }
+
   const params: unknown[] = [options.sd1BatchId, options.sf1BatchId];
   let branchFilter = "";
   if (options.branchCode) {
@@ -98,7 +108,7 @@ export async function readAutoPartsEntryRows(
     branchCode: string;
     warehouseCode: string;
     productCode: string;
-    aggregateCode: string;
+    aggregateCodeFromRow: string;
     effectiveDate: string | null;
     invoiceNumber: string;
     invoiceSeries: string;
@@ -118,13 +128,17 @@ export async function readAutoPartsEntryRows(
   let withoutAggregate = 0;
   for (const row of result.rows) {
     if (row.sf1Matched) sf1Matched += 1;
-    if (!row.aggregateCode) withoutAggregate += 1;
+    const aggregateCode =
+      aggregateByProduct.get(normalizeProductCode(row.productCode)) ||
+      row.aggregateCodeFromRow ||
+      "";
+    if (!aggregateCode) withoutAggregate += 1;
     rows.push({
       sourceRowNumber: row.sourceRowNumber,
       branchCode: row.branchCode,
       warehouseCode: row.warehouseCode,
       productCode: row.productCode,
-      aggregateCode: row.aggregateCode,
+      aggregateCode,
       effectiveDate: row.effectiveDate ?? "",
       invoiceNumber: row.invoiceNumber,
       invoiceSeries: row.invoiceSeries,

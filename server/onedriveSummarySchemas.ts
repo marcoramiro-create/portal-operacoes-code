@@ -234,7 +234,7 @@ export const SUMMARY_SCHEMAS: Record<ProductCode, ProductSchema> = {
       "Lote Econom.", "Lote Minimo", "Cod Barras", "Entra MRP", "Forn. Padrao",
       "Fabricante", "Grupo Trib.", "Produto Pai", "Situacao",
     ],
-    requiredColumns: ["Codigo", "Descricao"],
+        requiredColumns: ["Codigo", "Descricao", "Cod Agregado"],
   },
   SB5: {
     folder: "Cadastros/SB5_REDUZIDAS",
