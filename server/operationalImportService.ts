@@ -4,11 +4,12 @@ import { TRPCError } from "@trpc/server";
 import { getSupabasePool } from "./supabasePortal";
 import type { Sb1Row, Sb5Row, Sa2Row, Sb9Row, SbzRow } from "./protheusCatalogParsers";
 import type { MaterialEntrySourceRow, StockEvolutionSourceRow } from "./operationalSourceParsers";
+// ADITIVO 10/12/2026: tipos das reduzidas fiscais SD1/SF1 (frente custo de entrada Autopeças).
+import type { Sd1FiscalRow, Sf1FiscalRow } from "./autoPartsEntrySourceParsers";
 import { parseSourceNumber } from "./operationalNormalization";
 
 export type CatalogSourceKind = "SB1" | "SBZ" | "SB5" | "SA2";
 export type CatalogRow = Sb1Row | SbzRow | Sb5Row | Sa2Row;
-
 export function calculateFileHash(content: Buffer | string) { return createHash("sha256").update(content).digest("hex"); }
 function asJson(value: unknown) { return JSON.stringify(value ?? {}); }
 
@@ -29,7 +30,6 @@ async function materializeSb1(client: PoolClient, batchId: string, rows: Catalog
   for (let i = 0; i < rows.length; i += 1) {
     const x = rows[i] as Sb1Row;
     if (!x.productCode) continue; // linha sem código não vira produto
-
     const name = x.description || `Produto ${x.productCode}`;
     const productType = x.type || null;
     const metadata = {
@@ -38,7 +38,6 @@ async function materializeSb1(client: PoolClient, batchId: string, rows: Catalog
       ncm: x.ncm || "",
       inclusionDate: x.inclusionDate || "",
     };
-
     // 1) Produto — upsert pela chave única product_code (nunca apaga)
     const product = await client.query<{ id: string }>(
       `insert into public.products
@@ -55,7 +54,6 @@ async function materializeSb1(client: PoolClient, batchId: string, rows: Catalog
       [x.productCode, name, productType, asJson(metadata), batchId]
     );
     const productId = product.rows[0].id;
-
     // 2) Agregado — só se o SB1 indicar código agregado
     if (x.aggregateProductCode) {
       const aggregate = await client.query<{ id: string }>(
@@ -66,7 +64,6 @@ async function materializeSb1(client: PoolClient, batchId: string, rows: Catalog
         [x.aggregateProductCode, batchId]
       );
       const aggregateId = aggregate.rows[0].id;
-
       // 3) Vínculo com histórico: desativa vínculo ativo anterior de OUTRO agregado
       await client.query(
         `update public.product_aggregate_members set active = false, valid_to = CURRENT_DATE
@@ -111,12 +108,23 @@ export async function importCatalogRows(options: { sourceKind: CatalogSourceKind
     return { batchId, fileHash, rowCount: options.rows.length, status: "processed" as const };
   } catch (error) { await client.query("rollback"); throw error; } finally { client.release(); }
 }
+
 async function insertSourceRow(client: PoolClient, batchId: string, rowNumber: number, raw: CatalogRow, mapped: ReturnType<typeof mapRow>) {
   await client.query(`insert into public.operational_source_rows (id,batch_id,source_row_number,company_code,branch_code,product_code,aggregate_product_code,supplier_code,supplier_store,raw_payload,normalized_payload,issue_messages) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11::jsonb,'[]'::jsonb)`, [randomUUID(), batchId, rowNumber, null, "branchCode" in mapped ? mapped.branchCode : null, "productCode" in mapped ? mapped.productCode : null, "aggregateProductCode" in mapped ? mapped.aggregateProductCode : null, "supplierCode" in mapped ? mapped.supplierCode : null, "supplierStore" in mapped ? mapped.supplierStore : null, asJson(raw), asJson(mapped.normalizedPayload)]);
 }
 
-export type OperationalSourceKind = "PEDIDO_COMPRA" | "NF_LEGAL" | "NF_NATIVA" | "FECHAMENTO_ESTOQUE" | "ENTRADA_NF" | "SB9";
+// ============================================================
+// FONTES OPERACIONAIS (movimento)
+// ------------------------------------------------------------
+// ADITIVO 10/12/2026 (decisão do Marco): "SD1" e "SF1" entram para
+// viabilizar a ingestão do custo de entrada da Autopeças.
+// Este tipo é INDEPENDENTE de OPERATIONAL_SOURCE_KINDS em
+// operationalSourceRowReader.ts (que também recebeu as duas fontes).
+// A unificação das duas listas NÃO faz parte da Etapa 1.
+// ============================================================
+export type OperationalSourceKind = "PEDIDO_COMPRA" | "NF_LEGAL" | "NF_NATIVA" | "FECHAMENTO_ESTOQUE" | "ENTRADA_NF" | "SB9" | "SD1" | "SF1";
 const OPERATIONAL_INSERT_BATCH_SIZE = 500;
+
 type OperationalMappedRow = {
   companyCode: string | null;
   branchCode: string | null;
@@ -129,6 +137,7 @@ type OperationalMappedRow = {
   unitValue: number | null;
   normalizedPayload: unknown;
 };
+
 function mapOperationalRow(source: OperationalSourceKind, row: unknown): OperationalMappedRow {
   if (source === "SB9") {
     const x = row as Sb9Row;
@@ -142,8 +151,60 @@ function mapOperationalRow(source: OperationalSourceKind, row: unknown): Operati
     const x = row as MaterialEntrySourceRow;
     return { companyCode: x.company, branchCode: x.branch, productCode: x.productCode, aggregateProductCode: x.aggregateProductCode, supplierCode: x.supplier || null, supplierStore: x.supplierStore || null, eventDate: null, quantity: null, unitValue: null, normalizedPayload: x };
   }
+  // ------------------------------------------------------------
+  // SD1 — itens da nota fiscal de entrada (frente custo de entrada)
+  // MAPA DE COLUNAS (SD1-resumida.csv -> campo interno):
+  //   "Filial"        -> branchCode          (normalizado p/ 4 dígitos na origem)
+  //   "Produto"       -> productCode         (zeros à esquerda preservados)
+  //   "Item NF"       -> normalizedPayload.item
+  //   "Documento"     -> normalizedPayload.document
+  //   "Serie"         -> normalizedPayload.series
+  //   "Forn/Cliente"  -> supplierCode        (campo de fornecedor na SD1)
+  //   "Loja"          -> supplierStore
+  //   "Armazem"       -> normalizedPayload.warehouse
+  //   "DT Emissao"    -> eventDate           (data de EMISSÃO, não a efetiva)
+  //   "DT Digitacao"  -> normalizedPayload.digitizedDate
+  //   "Quantidade"    -> quantity
+  //   "Vlr.Unitario"  -> unitValue
+  //   "Vlr.Total"     -> normalizedPayload.totalValue
+  //   "Cod. Fiscal"   -> normalizedPayload.cfop
+  //   "Tipo Entrada"  -> normalizedPayload.tes
+  //
+  // CHAVE DE VÍNCULO COM A SF1: filial | documento | série | fornecedor | loja.
+  // É a MESMA composição usada em resolveFiscalEntries (autoPartsEntrySourceParsers.ts).
+  // A DATA EFETIVA DE ENTRADA não existe aqui: ela é resolvida no cruzamento
+  // SD1 x SF1 (SF1.receivedDate), nunca nesta camada.
+  //
+  // ATENÇÃO: aggregate_product_code fica NULL de propósito. A SD1 não carrega
+  // código agregado no Protheus. O agregado é resolvido na Etapa 2 (read model),
+  // pelo cadastro SB1 (products / product_aggregate_members).
+  // ------------------------------------------------------------
+  if (source === "SD1") {
+    const x = row as Sd1FiscalRow;
+    return { companyCode: null, branchCode: x.branch, productCode: x.productCode, aggregateProductCode: null, supplierCode: x.supplier || null, supplierStore: x.supplierStore || null, eventDate: x.issueDate, quantity: x.quantity, unitValue: x.unitValue, normalizedPayload: x };
+  }
+  // ------------------------------------------------------------
+  // SF1 — cabeçalho da NF de entrada (frente custo de entrada)
+  // MAPA DE COLUNAS (SF1-resumida.csv -> campo interno):
+  //   "Filial"        -> branchCode          (normalizado p/ 4 dígitos na origem)
+  //   "Numero"        -> normalizedPayload.document
+  //   "Serie"         -> normalizedPayload.series
+  //   "Fornecedor"    -> supplierCode
+  //   "Loja"          -> supplierStore
+  //   "Dt. Receb."    -> eventDate           (data efetiva de entrada — preferencial)
+  //   "DT Emissao"    -> normalizedPayload.issueDate (fallback quando não há recebimento)
+  //   "Status"        -> normalizedPayload.status
+  //
+  // Não há produto nesta fonte: productCode é NULL de propósito.
+  // A SF1 é cabeçalho — ela não gera fato de custo sozinha, só qualifica a SD1.
+  // ------------------------------------------------------------
+  if (source === "SF1") {
+    const x = row as Sf1FiscalRow;
+    return { companyCode: null, branchCode: x.branch, productCode: null, aggregateProductCode: null, supplierCode: x.supplier || null, supplierStore: x.supplierStore || null, eventDate: x.receivedDate ?? x.issueDate, quantity: null, unitValue: null, normalizedPayload: x };
+  }
   throw new Error(`Importação ainda não suportada para ${source}.`);
 }
+
 export async function importOperationalRows(options: { sourceKind: OperationalSourceKind; fileName: string; content: Buffer | string; rows: unknown[]; pool?: Pool }) {
   const pool = options.pool ?? getSupabasePool();
   const client = await pool.connect();
@@ -173,6 +234,7 @@ export async function importOperationalRows(options: { sourceKind: OperationalSo
     client.release();
   }
 }
+
 async function insertOperationalSourceRowsBatch(
   client: PoolClient,
   batchId: string,

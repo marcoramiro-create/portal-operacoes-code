@@ -5,6 +5,8 @@ import { applicationPermissionsForUser, assertPortalAdministrator, getPortalIden
 import { importCatalogRows, importOperationalRows } from "./operationalImportService";
 import { parseSa2, parseSb1, parseSb5, parseSb9, parseSbz } from "./protheusCatalogParsers";
 import { parseMaterialEntries, parseStockEvolution } from "./operationalSourceParsers";
+// ADITIVO 10/12/2026: reduzidas fiscais SD1/SF1 (frente custo de entrada Autopeças).
+import { parseSd1Fiscal, parseSf1Fiscal } from "./autoPartsEntrySourceParsers";
 import { previewCatalogImport } from "./operationalCatalogPreview";
 import { previewOperationalImport } from "./operationalSourcePreview";
 import { previewOperationMap } from "./operationMapPreview";
@@ -43,6 +45,11 @@ export const operationalImportRouter = router({
   previewNfLegal: publicProcedure.input(fileInput.extend({ sourceKind: z.enum(["NF_LEGAL", "NF_NATIVA"]) })).mutation(async ({ ctx, input }) => { await admin(ctx); const content = Buffer.from(input.contentBase64, "base64"); return previewOperationalImport(input.sourceKind, input.fileName, content); }),
   previewStockEvolution: publicProcedure.input(fileInput).mutation(async ({ ctx, input }) => { await admin(ctx); const content = Buffer.from(input.contentBase64, "base64"); const parserInput = input.fileName.toLowerCase().endsWith(".csv") ? content.toString("utf8") : content; return previewOperationalImport("FECHAMENTO_ESTOQUE", input.fileName, parserInput); }),
   previewMaterialEntries: publicProcedure.input(fileInput).mutation(async ({ ctx, input }) => { await admin(ctx); const content = Buffer.from(input.contentBase64, "base64"); return previewOperationalImport("ENTRADA_NF", input.fileName, content); }),
+  // ADITIVO 10/12/2026 — prévia das reduzidas fiscais. Sempre texto: as duas
+  // reduzidas são CSV por contrato (onedriveSummaryWriter grava .csv).
+  // A prévia NÃO grava nada; apenas valida cabeçalho e devolve contagens.
+  previewSd1: publicProcedure.input(fileInput).mutation(async ({ ctx, input }) => { await admin(ctx); const content = Buffer.from(input.contentBase64, "base64"); return previewOperationalImport("SD1", input.fileName, content.toString("utf8")); }),
+  previewSf1: publicProcedure.input(fileInput).mutation(async ({ ctx, input }) => { await admin(ctx); const content = Buffer.from(input.contentBase64, "base64"); return previewOperationalImport("SF1", input.fileName, content.toString("utf8")); }),
   previewSb1: publicProcedure.input(fileInput).mutation(async ({ ctx, input }) => { await admin(ctx); const content = Buffer.from(input.contentBase64, "base64"); return previewCatalogImport("SB1", input.fileName, content); }),
   previewSbz: publicProcedure.input(fileInput).mutation(async ({ ctx, input }) => { await admin(ctx); const content = Buffer.from(input.contentBase64, "base64"); return previewCatalogImport("SBZ", input.fileName, content); }),
   previewSb5: publicProcedure.input(fileInput).mutation(async ({ ctx, input }) => { await admin(ctx); const content = Buffer.from(input.contentBase64, "base64"); return previewCatalogImport("SB5", input.fileName, content); }),
@@ -69,6 +76,23 @@ export const operationalImportRouter = router({
     };
   }),
   importMaterialEntries: publicProcedure.input(fileInput).mutation(async ({ ctx, input }) => { await admin(ctx); const content = Buffer.from(input.contentBase64, "base64"); const parsed = parseMaterialEntries(content); return importOperationalRows({ sourceKind: "ENTRADA_NF", fileName: input.fileName, content, rows: parsed.rows }); }),
+  // ADITIVO 10/12/2026 — gravação das reduzidas fiscais.
+  // IMPORTANTE: cada uma grava SEU PRÓPRIO lote em operational_import_batches,
+  // com source_kind próprio ("SD1" / "SF1"). O vínculo SD1 x SF1 NÃO acontece
+  // aqui: é resolvido na leitura (resolveFiscalEntries), não na escrita.
+  // Isso mantém a importação independente — subir só a SD1 não exige a SF1.
+  importSd1: publicProcedure.input(fileInput).mutation(async ({ ctx, input }) => {
+    await admin(ctx);
+    const content = Buffer.from(input.contentBase64, "base64");
+    const parsed = parseSd1Fiscal(content);
+    return importOperationalRows({ sourceKind: "SD1", fileName: input.fileName, content, rows: parsed.rows });
+  }),
+  importSf1: publicProcedure.input(fileInput).mutation(async ({ ctx, input }) => {
+    await admin(ctx);
+    const content = Buffer.from(input.contentBase64, "base64");
+    const parsed = parseSf1Fiscal(content);
+    return importOperationalRows({ sourceKind: "SF1", fileName: input.fileName, content, rows: parsed.rows });
+  }),
   // Botão manual "Recalcular curva" — exige permissão de GERENCIAR no módulo (ou admin)
   recalcularCurvaIndustria: publicProcedure.mutation(async ({ ctx }) => {
     const identity = await getPortalIdentity(auth(ctx.req.headers));
