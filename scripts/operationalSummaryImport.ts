@@ -19,10 +19,9 @@
 // reconhecidas pelo OneDrive; a entrada no banco é este comando.
 // ============================================================
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import type { PoolClient } from "pg";
+import { Client } from "pg";
 import { ENV } from "../server/_core/env";
 import { SUMMARY_SCHEMAS, type ProductCode } from "../server/onedriveSummarySchemas";
-import { getSupabasePool } from "../server/supabasePortal";
 import { importOperationalRows } from "../server/operationalImportService";
 import { previewOperationalImport } from "../server/operationalSourcePreview";
 import { parseSd1Fiscal, parseSf1Fiscal } from "../server/autoPartsEntrySourceParsers";
@@ -103,7 +102,7 @@ function encryptValue(value: string) {
   return `${iv.toString("base64url")}.${cipher.getAuthTag().toString("base64url")}.${encrypted.toString("base64url")}`;
 }
 
-async function accessToken(client: PoolClient): Promise<string> {
+async function accessToken(client: Client): Promise<string> {
   const row = (await client.query<{ access_token_enc: string; refresh_token_enc: string | null; expires_at: Date }>(
     "select access_token_enc, refresh_token_enc, expires_at from public.portal_onedrive_connections where user_id=$1",
     [SERVICE_USER_ID],
@@ -217,8 +216,13 @@ async function downloadItem(token: string, item: DriveItem): Promise<Buffer> {
 
 // ─── Fluxo principal ─────────────────────────────────────────
 async function main() {
-  const pool = getSupabasePool();
-  const client = await pool.connect();
+  // Conexão administrativa própria (mesmo padrão do protheusSummaryUpload):
+  // o pool do portal fica livre para o importOperationalRows gravar.
+  const client = new Client({
+    connectionString: process.env.PORTAL_DATABASE_URL ?? process.env.SUPABASE_DATABASE_URL,
+    ssl: { rejectUnauthorized: false },
+  });
+  await client.connect();
   try {
     const dbName = (await client.query<{ n: string }>("select current_database() as n")).rows[0]?.n;
     if (dbName !== "portal_operacoes") fail(`Banco '${dbName}' não é a Homologação autorizada (portal_operacoes).`);
@@ -258,7 +262,6 @@ async function main() {
           fileName: schema.fileName,
           content,
           rows: parsed.rows,
-          pool,
         });
         console.log(`[${product}] GRAVADO | lote ${imported.batchId} | ${imported.rowCount.toLocaleString("pt-BR")} linhas | status ${imported.status} | hash ${imported.fileHash.slice(0, 12)}…`);
       } finally {
@@ -266,8 +269,7 @@ async function main() {
       }
     }
   } finally {
-    client.release();
-    await pool.end().catch(() => undefined);
+    await client.end().catch(() => undefined);
   }
 }
 
