@@ -14,9 +14,19 @@ export type AutoPartsEntryReadResult = {
   sf1Matched: number;
   sf1Unmatched: number;
   withoutAggregate: number;
+  excludedProductType: number;
 };
 
 type Queryable = Pick<Client, "query">;
+
+/**
+ * Decisões do Marco (29/12/2026):
+ *  - Produto com tipo VN ou NU NÃO entra no projeto (excluído neste leitor).
+ *  - Produto sem agregado no SB1 soma em separado: aggregateCode = próprio código.
+ *  - Devoluções (1202/2202) e linhas com quantidade zero continuam rejeitadas
+ *    pelo motor (autoPartsEntryCost.ts); nada muda aqui.
+ */
+const EXCLUDED_PRODUCT_TYPES = new Set(["VN", "NU"]);
 
 /**
  * Lê os lotes SD1/SF1 já gravados em operational_source_rows e devolve as
@@ -43,6 +53,7 @@ type Queryable = Pick<Client, "query">;
  * O agregado vem do cadastro SB1 (não da SD1). O vínculo é feito pelo
  * código de produto NORMALIZADO (sem zero à esquerda), porque products
  * guarda o código cru da SB1 e a SD1 guarda o normalizado.
+ * Sem vínculo ativo: aggregateCode = productCode (soma em separado).
  */
 const READ_ROWS_SQL = `
 with sf1 as (
@@ -86,6 +97,12 @@ select p.product_code as "productCode",
  where m.active = true
 `;
 
+const READ_PRODUCT_TYPES_SQL = `
+select product_code as "productCode",
+       coalesce(product_type, '') as "productType"
+  from public.products
+`;
+
 export async function readAutoPartsEntryRows(
   client: Queryable,
   options: AutoPartsEntryReaderOptions,
@@ -95,6 +112,13 @@ export async function readAutoPartsEntryRows(
   const aggregateByProduct = new Map<string, string>();
   for (const row of aggregateRows.rows) {
     aggregateByProduct.set(normalizeProductCode(row.productCode), row.aggregateCode);
+  }
+
+  // Mapa produto -> tipo (VN / NU / ...), também pelo código normalizado.
+  const productTypeRows = await client.query<{ productCode: string; productType: string }>(READ_PRODUCT_TYPES_SQL);
+  const productTypeByCode = new Map<string, string>();
+  for (const row of productTypeRows.rows) {
+    productTypeByCode.set(normalizeProductCode(row.productCode), row.productType.trim().toUpperCase());
   }
 
   const params: unknown[] = [options.sd1BatchId, options.sf1BatchId];
@@ -126,13 +150,20 @@ export async function readAutoPartsEntryRows(
   const rows: AutoPartsEntryRow[] = [];
   let sf1Matched = 0;
   let withoutAggregate = 0;
+  let excludedProductType = 0;
   for (const row of result.rows) {
     if (row.sf1Matched) sf1Matched += 1;
-    const aggregateCode =
-      aggregateByProduct.get(normalizeProductCode(row.productCode)) ||
-      row.aggregateCodeFromRow ||
-      "";
-    if (!aggregateCode) withoutAggregate += 1;
+    const normalizedCode = normalizeProductCode(row.productCode);
+    const productType = productTypeByCode.get(normalizedCode) ?? "";
+    // Decisão 3 (29/12/2026): tipo de produto VN ou NU não entra no projeto.
+    if (EXCLUDED_PRODUCT_TYPES.has(productType)) {
+      excludedProductType += 1;
+      continue;
+    }
+    // Agregado pelo vínculo ativo do SB1; sem vínculo, soma em separado pelo próprio código (decisão 4).
+    const linked = aggregateByProduct.get(normalizedCode) ?? "";
+    const aggregateCode = linked || row.productCode || row.aggregateCodeFromRow || "";
+    if (!linked) withoutAggregate += 1;
     rows.push({
       sourceRowNumber: row.sourceRowNumber,
       branchCode: row.branchCode,
@@ -158,5 +189,6 @@ export async function readAutoPartsEntryRows(
     sf1Matched,
     sf1Unmatched: result.rows.length - sf1Matched,
     withoutAggregate,
+    excludedProductType,
   };
 }
