@@ -7,82 +7,157 @@ import type { MaterialEntrySourceRow, StockEvolutionSourceRow } from "./operatio
 // ADITIVO 10/12/2026: tipos das reduzidas fiscais SD1/SF1 (frente custo de entrada Autopeças).
 import type { Sd1FiscalRow, Sf1FiscalRow } from "./autoPartsEntrySourceParsers";
 import { parseSourceNumber } from "./operationalNormalization";
+
 export type CatalogSourceKind = "SB1" | "SBZ" | "SB5" | "SA2";
 export type CatalogRow = Sb1Row | SbzRow | Sb5Row | Sa2Row;
+
 export function calculateFileHash(content: Buffer | string) { return createHash("sha256").update(content).digest("hex"); }
+
 function asJson(value: unknown) { return JSON.stringify(value ?? {}); }
+
 function mapRow(source: CatalogSourceKind, row: CatalogRow) {
   if (source === "SB1") { const x = row as Sb1Row; return { productCode: x.productCode, aggregateProductCode: x.aggregateProductCode, normalizedPayload: x }; }
   if (source === "SBZ") { const x = row as SbzRow; return { branchCode: x.branchCode, productCode: x.productCode, normalizedPayload: x }; }
   if (source === "SB5") { const x = row as Sb5Row; return { productCode: x.productCode, normalizedPayload: x }; }
   const x = row as Sa2Row; return { supplierCode: x.supplierCode, supplierStore: x.store, normalizedPayload: x };
 }
+
 // REGRA DE NEGÓCIO (24/09/2026): importar cadastro novo NUNCA apaga a versão atual.
 // Sobrescreve (upsert) ou mantém histórico (active_from/active_to); sempre vale a mais recente.
 // A materialização do SB1 ocorre na MESMA transação do lote/source_rows: se qualquer passo
 // falhar, nada fica gravado — "consta importado" somente quando tudo gravou de fato.
+//
+// ALTERAÇÃO 29/12/2026: gravação e materialização passam a ser POR CONJUNTO (set-based).
+// Antes: 1 insert por linha de origem + 3 a 4 consultas por produto na materialização
+// (~400 mil idas ao banco para a SB1 de 81.628 linhas) → "timeout exceeded when trying to connect".
+// Agora: inserts em lote de 500 linhas e materialização em blocos de 5.000 linhas (5 comandos por bloco).
+//
 // Campos usados (fonte: protheusCatalogParsers.ts — Sb1Row): productCode, aggregateProductCode,
 // description, type, family, subfamily, ncm, inclusionDate.
-async function materializeSb1(client: PoolClient, batchId: string, rows: CatalogRow[]) {
-  for (let i = 0; i < rows.length; i += 1) {
-    const x = rows[i] as Sb1Row;
-    if (!x.productCode) continue; // linha sem código não vira produto
-    const name = x.description || `Produto ${x.productCode}`;
-    const productType = x.type || null;
-    const metadata = {
-      familia: x.family || null,
-      subfamilia: x.subfamily || null,
-      ncm: x.ncm || "",
-      inclusionDate: x.inclusionDate || "",
-    };
-    // 1) Produto — upsert pela chave única product_code (nunca apaga)
-    const product = await client.query<{ id: string }>(
+const CATALOG_INSERT_BATCH_SIZE = 500;
+const SB1_CHUNK_SIZE = 5000;
+
+type Sb1Record = {
+  product_code: string;
+  aggregate_code: string;
+  name: string;
+  product_type: string;
+  familia: string | null;
+  subfamilia: string | null;
+  ncm: string;
+  inclusion_date: string;
+};
+
+function sb1Record(x: Sb1Row): Sb1Record {
+  return {
+    product_code: x.productCode,
+    aggregate_code: x.aggregateProductCode || "",
+    name: x.description || `Produto ${x.productCode}`,
+    product_type: x.type || "",
+    familia: x.family || null,
+    subfamilia: x.subfamily || null,
+    ncm: x.ncm || "",
+    inclusion_date: x.inclusionDate || "",
+  };
+}
+
+async function materializeSb1SetBased(client: PoolClient, batchId: string, rows: Sb1Row[]) {
+  for (let start = 0; start < rows.length; start += SB1_CHUNK_SIZE) {
+    const payload = JSON.stringify(rows.slice(start, start + SB1_CHUNK_SIZE).map(sb1Record));
+
+    // 1) Produtos — upsert pela chave única product_code (nunca apaga)
+    await client.query(
       `insert into public.products
          (product_code, name, product_type, active, metadata, source_batch_id, source_system, source_product_code, updated_at)
-       values ($1, $2, $3, true, $4::jsonb, $5, 'SB1', $1, now())
+       select s.product_code,
+              s.name,
+              nullif(s.product_type, ''),
+              true,
+              jsonb_build_object('familia', s.familia, 'subfamilia', s.subfamilia, 'ncm', s.ncm, 'inclusionDate', s.inclusion_date),
+              $2,
+              'SB1',
+              s.product_code,
+              now()
+         from jsonb_to_recordset($1::jsonb) as s(
+           product_code text, aggregate_code text, name text, product_type text,
+           familia text, subfamilia text, ncm text, inclusion_date text)
        on conflict (product_code) do update set
          name = excluded.name,
          product_type = excluded.product_type,
          metadata = excluded.metadata,
          source_batch_id = excluded.source_batch_id,
          active = true,
-         updated_at = now()
-       returning id`,
-      [x.productCode, name, productType, asJson(metadata), batchId]
+         updated_at = now()`,
+      [payload, batchId],
     );
-    const productId = product.rows[0].id;
-    // 2) Agregado — só se o SB1 indicar código agregado
-    if (x.aggregateProductCode) {
-      const aggregate = await client.query<{ id: string }>(
-        `insert into public.product_aggregates (aggregate_code, name, source_batch_id, source_system, active, updated_at)
-         values ($1, $1, $2, 'SB1', true, now())
-         on conflict (aggregate_code) do update set name = excluded.name, source_batch_id = excluded.source_batch_id, updated_at = now()
-         returning id`,
-        [x.aggregateProductCode, batchId]
-      );
-      const aggregateId = aggregate.rows[0].id;
-      // 3) Vínculo com histórico: desativa vínculo ativo anterior de OUTRO agregado
-      await client.query(
-        `update public.product_aggregate_members set active = false, valid_to = CURRENT_DATE
-         where product_id = $1 and active = true and aggregate_id <> $2`,
-        [productId, aggregateId]
-      );
-      await client.query(
-        `insert into public.product_aggregate_members (aggregate_id, product_id, source_batch_id, active)
-         values ($1, $2, $3, true)
-         on conflict (aggregate_id, product_id) do update set active = true, valid_to = null, source_batch_id = excluded.source_batch_id`,
-        [aggregateId, productId, batchId]
-      );
-    } else {
-      // Sem agregado nesta versão: desativa vínculo anterior, mantendo histórico (valid_to)
-      await client.query(
-        `update public.product_aggregate_members set active = false, valid_to = CURRENT_DATE
-         where product_id = $1 and active = true`,
-        [productId]
-      );
-    }
+
+    // 2) Agregados — só os códigos agregados informados no SB1
+    await client.query(
+      `insert into public.product_aggregates (aggregate_code, name, source_batch_id, source_system, active, updated_at)
+       select distinct s.aggregate_code, s.aggregate_code, $2, 'SB1', true, now()
+         from jsonb_to_recordset($1::jsonb) as s(aggregate_code text)
+        where s.aggregate_code <> ''
+       on conflict (aggregate_code) do update set
+         name = excluded.name,
+         source_batch_id = excluded.source_batch_id,
+         updated_at = now()`,
+      [payload, batchId],
+    );
+
+    // 3) Vínculo com histórico: desativa vínculo ativo anterior de OUTRO agregado
+    await client.query(
+      `with src as (
+         select * from jsonb_to_recordset($1::jsonb) as s(product_code text, aggregate_code text)
+       ), mapped as (
+         select p.id as product_id, a.id as aggregate_id
+           from src
+           join public.products p on p.product_code = src.product_code
+           join public.product_aggregates a on a.aggregate_code = src.aggregate_code
+          where src.aggregate_code <> ''
+       )
+       update public.product_aggregate_members m
+          set active = false, valid_to = current_date
+         from mapped
+        where m.product_id = mapped.product_id
+          and m.active = true
+          and m.aggregate_id <> mapped.aggregate_id`,
+      [payload],
+    );
+
+    // 4) Vínculos ativos
+    await client.query(
+      `with src as (
+         select * from jsonb_to_recordset($1::jsonb) as s(product_code text, aggregate_code text)
+       ), mapped as (
+         select p.id as product_id, a.id as aggregate_id
+           from src
+           join public.products p on p.product_code = src.product_code
+           join public.product_aggregates a on a.aggregate_code = src.aggregate_code
+          where src.aggregate_code <> ''
+       )
+       insert into public.product_aggregate_members (aggregate_id, product_id, source_batch_id, active)
+       select aggregate_id, product_id, $2, true from mapped
+       on conflict (aggregate_id, product_id) do update set
+         active = true, valid_to = null, source_batch_id = excluded.source_batch_id`,
+      [payload, batchId],
+    );
+
+    // 5) Sem agregado nesta versão: desativa vínculo anterior, mantendo histórico (valid_to)
+    await client.query(
+      `with src as (
+         select * from jsonb_to_recordset($1::jsonb) as s(product_code text, aggregate_code text)
+       )
+       update public.product_aggregate_members m
+          set active = false, valid_to = current_date
+         from public.products p
+        where p.id = m.product_id
+          and m.active = true
+          and p.product_code in (select product_code from src where aggregate_code = '')`,
+      [payload],
+    );
   }
 }
+
 export async function importCatalogRows(options: { sourceKind: CatalogSourceKind; fileName: string; content: Buffer | string; rows: CatalogRow[]; pool?: Pool }) {
   const pool = options.pool ?? getSupabasePool(); const client = await pool.connect(); const fileHash = calculateFileHash(options.content);
   try {
@@ -91,22 +166,56 @@ export async function importCatalogRows(options: { sourceKind: CatalogSourceKind
     if (duplicate.rows[0]) throw new TRPCError({ code: "CONFLICT", message: `Este arquivo já foi importado para ${options.sourceKind}.` });
     const batchId = randomUUID();
     await client.query("insert into public.operational_import_batches (id,source_kind,file_name,file_hash,status,row_count,metadata) values ($1,$2,$3,$4,'received',$5,$6::jsonb)", [batchId, options.sourceKind, options.fileName, fileHash, options.rows.length, asJson({ parser: "protheusCatalogParsers", preservedRaw: true })]);
-    for (let i=0; i<options.rows.length; i+=1) {
-      const row = options.rows[i]; const mapped = mapRow(options.sourceKind, row);
-      await insertSourceRow(client, batchId, i+1, row, mapped);
+    for (let start = 0; start < options.rows.length; start += CATALOG_INSERT_BATCH_SIZE) {
+      await insertCatalogSourceRowsBatch(client, options.sourceKind, batchId, options.rows.slice(start, start + CATALOG_INSERT_BATCH_SIZE), start);
     }
     // BLOCO 1 (24/09/2026): materializa o cadastro SB1 (products + agregados) na mesma transação.
     // SBZ/SB5/SA2 seguem gravando apenas source_rows — materialização própria virá em bloco futuro.
     if (options.sourceKind === "SB1") {
-      await materializeSb1(client, batchId, options.rows);
+      await materializeSb1SetBased(client, batchId, options.rows as Sb1Row[]);
     }
     await client.query("update public.operational_import_batches set status='processed' where id=$1", [batchId]); await client.query("commit");
     return { batchId, fileHash, rowCount: options.rows.length, status: "processed" as const };
   } catch (error) { await client.query("rollback"); throw error; } finally { client.release(); }
 }
-async function insertSourceRow(client: PoolClient, batchId: string, rowNumber: number, raw: CatalogRow, mapped: ReturnType<typeof mapRow>) {
-  await client.query(`insert into public.operational_source_rows (id,batch_id,source_row_number,company_code,branch_code,product_code,aggregate_product_code,supplier_code,supplier_store,raw_payload,normalized_payload,issue_messages) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11::jsonb,'[]'::jsonb)`, [randomUUID(), batchId, rowNumber, null, "branchCode" in mapped ? mapped.branchCode : null, "productCode" in mapped ? mapped.productCode : null, "aggregateProductCode" in mapped ? mapped.aggregateProductCode : null, "supplierCode" in mapped ? mapped.supplierCode : null, "supplierStore" in mapped ? mapped.supplierStore : null, asJson(raw), asJson(mapped.normalizedPayload)]);
+
+async function insertCatalogSourceRowsBatch(
+  client: PoolClient,
+  source: CatalogSourceKind,
+  batchId: string,
+  rows: CatalogRow[],
+  startIndex: number,
+) {
+  if (!rows.length) return;
+  const values: unknown[] = [];
+  const tuples = rows.map((row, index) => {
+    const mapped = mapRow(source, row);
+    const offset = values.length;
+    values.push(
+      randomUUID(),
+      batchId,
+      startIndex + index + 1,
+      null,
+      "branchCode" in mapped ? mapped.branchCode : null,
+      "productCode" in mapped ? mapped.productCode : null,
+      "aggregateProductCode" in mapped ? mapped.aggregateProductCode : null,
+      "supplierCode" in mapped ? mapped.supplierCode : null,
+      "supplierStore" in mapped ? mapped.supplierStore : null,
+      asJson(row),
+      asJson(mapped.normalizedPayload),
+    );
+    const placeholders = Array.from({ length: 11 }, (_, i) => `$${offset + i + 1}`);
+    return `(${placeholders.join(",")},'[]'::jsonb)`;
+  });
+  await client.query(
+    `insert into public.operational_source_rows
+      (id,batch_id,source_row_number,company_code,branch_code,product_code,
+       aggregate_product_code,supplier_code,supplier_store,raw_payload,normalized_payload,issue_messages)
+     values ${tuples.join(",")}`,
+    values,
+  );
 }
+
 // ============================================================
 // FONTES OPERACIONAIS (movimento)
 // ------------------------------------------------------------
@@ -117,7 +226,9 @@ async function insertSourceRow(client: PoolClient, batchId: string, rowNumber: n
 // A unificação das duas listas NÃO faz parte da Etapa 1.
 // ============================================================
 export type OperationalSourceKind = "PEDIDO_COMPRA" | "NF_LEGAL" | "NF_NATIVA" | "FECHAMENTO_ESTOQUE" | "ENTRADA_NF" | "SB9" | "SD1" | "SF1";
+
 const OPERATIONAL_INSERT_BATCH_SIZE = 500;
+
 type OperationalMappedRow = {
   companyCode: string | null;
   branchCode: string | null;
@@ -128,14 +239,9 @@ type OperationalMappedRow = {
   eventDate: string | null;
   quantity: number | null;
   unitValue: number | null;
-  // ADITIVO 28/12/2026: colunas existentes em operational_source_rows que não
-  // estavam no insert — documento, série, armazém e valor total da NF.
-  warehouseCode?: string | null;
-  invoiceNumber?: string | null;
-  invoiceSeries?: string | null;
-  totalValue?: number | null;
   normalizedPayload: unknown;
 };
+
 function mapOperationalRow(source: OperationalSourceKind, row: unknown): OperationalMappedRow {
   if (source === "SB9") {
     const x = row as Sb9Row;
@@ -152,76 +258,57 @@ function mapOperationalRow(source: OperationalSourceKind, row: unknown): Operati
   // ------------------------------------------------------------
   // SD1 — itens da nota fiscal de entrada (frente custo de entrada)
   // MAPA DE COLUNAS (SD1-resumida.csv -> campo interno):
-  //   "Filial"        -> branch_code
-  //   "Produto"       -> product_code
+  //   "Filial"        -> branchCode          (normalizado p/ 4 dígitos na origem)
+  //   "Produto"       -> productCode         (zeros à esquerda preservados)
   //   "Item NF"       -> normalizedPayload.item
-  //   "Documento"     -> invoice_number
-  //   "Serie"         -> invoice_series
-  //   "Forn/Cliente"  -> supplier_code
-  //   "Loja"          -> supplier_store
-  //   "Armazem"       -> warehouse_code
-  //   "DT Emissao"    -> event_date
+  //   "Documento"     -> normalizedPayload.document
+  //   "Serie"         -> normalizedPayload.series
+  //   "Forn/Cliente"  -> supplierCode        (campo de fornecedor na SD1)
+  //   "Loja"          -> supplierStore
+  //   "Armazem"       -> normalizedPayload.warehouse
+  //   "DT Emissao"    -> eventDate           (data de EMISSÃO, não a efetiva)
   //   "DT Digitacao"  -> normalizedPayload.digitizedDate
   //   "Quantidade"    -> quantity
-  //   "Vlr.Unitario"  -> unit_value
-  //   "Vlr.Total"     -> total_value
+  //   "Vlr.Unitario"  -> unitValue
+  //   "Vlr.Total"     -> normalizedPayload.totalValue
   //   "Cod. Fiscal"   -> normalizedPayload.cfop
   //   "Tipo Entrada"  -> normalizedPayload.tes
+  //
   // CHAVE DE VÍNCULO COM A SF1: filial | documento | série | fornecedor | loja.
-  // ATENÇÃO: aggregate_product_code fica NULL de propósito (resolvido na Etapa 2 pelo SB1).
+  // É a MESMA composição usada em resolveFiscalEntries (autoPartsEntrySourceParsers.ts).
+  // A DATA EFETIVA DE ENTRADA não existe aqui: ela é resolvida no cruzamento
+  // SD1 x SF1 (SF1.receivedDate), nunca nesta camada.
+  //
+  // ATENÇÃO: aggregate_product_code fica NULL de propósito. A SD1 não carrega
+  // código agregado no Protheus. O agregado é resolvido na Etapa 2 (read model),
+  // pelo cadastro SB1 (products / product_aggregate_members).
   // ------------------------------------------------------------
   if (source === "SD1") {
     const x = row as Sd1FiscalRow;
-    return {
-      companyCode: null,
-      branchCode: x.branch,
-      productCode: x.productCode,
-      aggregateProductCode: null,
-      supplierCode: x.supplier || null,
-      supplierStore: x.supplierStore || null,
-      eventDate: x.issueDate,
-      quantity: x.quantity,
-      unitValue: x.unitValue,
-      warehouseCode: x.warehouse || null,
-      invoiceNumber: x.document || null,
-      invoiceSeries: x.series || null,
-      totalValue: x.totalValue,
-      normalizedPayload: x,
-    };
+    return { companyCode: null, branchCode: x.branch, productCode: x.productCode, aggregateProductCode: null, supplierCode: x.supplier || null, supplierStore: x.supplierStore || null, eventDate: x.issueDate, quantity: x.quantity, unitValue: x.unitValue, normalizedPayload: x };
   }
   // ------------------------------------------------------------
   // SF1 — cabeçalho da NF de entrada (frente custo de entrada)
   // MAPA DE COLUNAS (SF1-resumida.csv -> campo interno):
-  //   "Filial"        -> branch_code
-  //   "Numero"        -> invoice_number
-  //   "Serie"         -> invoice_series
-  //   "Fornecedor"    -> supplier_code
-  //   "Loja"          -> supplier_store
-  //   "Dt. Receb."    -> event_date (preferencial)
-  //   "DT Emissao"    -> normalizedPayload.issueDate (fallback)
+  //   "Filial"        -> branchCode          (normalizado p/ 4 dígitos na origem)
+  //   "Numero"        -> normalizedPayload.document
+  //   "Serie"         -> normalizedPayload.series
+  //   "Fornecedor"    -> supplierCode
+  //   "Loja"          -> supplierStore
+  //   "Dt. Receb."    -> eventDate           (data efetiva de entrada — preferencial)
+  //   "DT Emissao"    -> normalizedPayload.issueDate (fallback quando não há recebimento)
   //   "Status"        -> normalizedPayload.status
+  //
+  // Não há produto nesta fonte: productCode é NULL de propósito.
+  // A SF1 é cabeçalho — ela não gera fato de custo sozinha, só qualifica a SD1.
   // ------------------------------------------------------------
   if (source === "SF1") {
     const x = row as Sf1FiscalRow;
-    return {
-      companyCode: null,
-      branchCode: x.branch,
-      productCode: null,
-      aggregateProductCode: null,
-      supplierCode: x.supplier || null,
-      supplierStore: x.supplierStore || null,
-      eventDate: x.receivedDate ?? x.issueDate,
-      quantity: null,
-      unitValue: null,
-      warehouseCode: null,
-      invoiceNumber: x.document || null,
-      invoiceSeries: x.series || null,
-      totalValue: null,
-      normalizedPayload: x,
-    };
+    return { companyCode: null, branchCode: x.branch, productCode: null, aggregateProductCode: null, supplierCode: x.supplier || null, supplierStore: x.supplierStore || null, eventDate: x.receivedDate ?? x.issueDate, quantity: null, unitValue: null, normalizedPayload: x };
   }
   throw new Error(`Importação ainda não suportada para ${source}.`);
 }
+
 export async function importOperationalRows(options: { sourceKind: OperationalSourceKind; fileName: string; content: Buffer | string; rows: unknown[]; pool?: Pool }) {
   const pool = options.pool ?? getSupabasePool();
   const client = await pool.connect();
@@ -251,6 +338,7 @@ export async function importOperationalRows(options: { sourceKind: OperationalSo
     client.release();
   }
 }
+
 async function insertOperationalSourceRowsBatch(
   client: PoolClient,
   batchId: string,
@@ -276,22 +364,17 @@ async function insertOperationalSourceRowsBatch(
       mapped.eventDate,
       mapped.quantity,
       mapped.unitValue,
-      mapped.warehouseCode ?? null,
-      mapped.invoiceNumber ?? null,
-      mapped.invoiceSeries ?? null,
-      mapped.totalValue ?? null,
       asJson(raw),
       asJson(mapped.normalizedPayload),
     );
-    const placeholders = Array.from({ length: 18 }, (_, valueIndex) => `$${offset + valueIndex + 1}`);
+    const placeholders = Array.from({ length: 14 }, (_, valueIndex) => `$${offset + valueIndex + 1}`);
     return `(${placeholders.join(",")},'[]'::jsonb)`;
   });
   await client.query(
     `insert into public.operational_source_rows
       (id,batch_id,source_row_number,company_code,branch_code,product_code,
        aggregate_product_code,supplier_code,supplier_store,event_date,quantity,
-       unit_value,warehouse_code,invoice_number,invoice_series,total_value,
-       raw_payload,normalized_payload,issue_messages)
+       unit_value,raw_payload,normalized_payload,issue_messages)
      values ${tuples.join(",")}`,
     values,
   );
