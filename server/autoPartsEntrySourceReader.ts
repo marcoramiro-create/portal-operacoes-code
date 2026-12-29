@@ -15,6 +15,7 @@ export type AutoPartsEntryReadResult = {
   sf1Unmatched: number;
   withoutAggregate: number;
   excludedProductType: number;
+  excludedWarehouse: number;
 };
 
 type Queryable = Pick<Client, "query">;
@@ -22,11 +23,13 @@ type Queryable = Pick<Client, "query">;
 /**
  * Decisões do Marco (29/12/2026):
  *  - Produto com tipo VN ou NU NÃO entra no projeto (excluído neste leitor).
+ *  - Linha com armazém VN NÃO entra no projeto (excluída neste leitor).
  *  - Produto sem agregado no SB1 soma em separado: aggregateCode = próprio código.
  *  - Devoluções (1202/2202) e linhas com quantidade zero continuam rejeitadas
  *    pelo motor (autoPartsEntryCost.ts); nada muda aqui.
  */
 const EXCLUDED_PRODUCT_TYPES = new Set(["VN", "NU"]);
+const EXCLUDED_WAREHOUSE_CODES = new Set(["VN"]);
 
 /**
  * Lê os lotes SD1/SF1 já gravados em operational_source_rows e devolve as
@@ -151,6 +154,7 @@ export async function readAutoPartsEntryRows(
   let sf1Matched = 0;
   let withoutAggregate = 0;
   let excludedProductType = 0;
+  let excludedWarehouse = 0;
   for (const row of result.rows) {
     if (row.sf1Matched) sf1Matched += 1;
     const normalizedCode = normalizeProductCode(row.productCode);
@@ -158,6 +162,12 @@ export async function readAutoPartsEntryRows(
     // Decisão 3 (29/12/2026): tipo de produto VN ou NU não entra no projeto.
     if (EXCLUDED_PRODUCT_TYPES.has(productType)) {
       excludedProductType += 1;
+      continue;
+    }
+    // Decisão 5 (29/12/2026): armazém VN não entra no projeto.
+    const warehouseCode = (row.warehouseCode || "").trim().toUpperCase();
+    if (EXCLUDED_WAREHOUSE_CODES.has(warehouseCode)) {
+      excludedWarehouse += 1;
       continue;
     }
     // Agregado pelo vínculo ativo do SB1; sem vínculo, soma em separado pelo próprio código (decisão 4).
@@ -190,5 +200,6 @@ export async function readAutoPartsEntryRows(
     sf1Unmatched: result.rows.length - sf1Matched,
     withoutAggregate,
     excludedProductType,
+    excludedWarehouse,
   };
 }
