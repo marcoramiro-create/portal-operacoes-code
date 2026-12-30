@@ -9,6 +9,10 @@
 -- Guarda de banco: recusa rodar fora de portal_operacoes (igual a 0063).
 -- Sem begin/commit: o psql roda o arquivo em uma transacao (padrao do repo).
 --
+-- CHECK (<> '') em branch_code, aggregate_code e product_code (padrao da 0058):
+-- a SD1 tem linhas sem armazem e produto sem vinculo no SB1 pode cair no
+-- proprio codigo, mas filial/agregado/produto vazios nunca devem virar indice.
+--
 -- PERIODO: formato YYYYMM (6 digitos, sem hifen) — mesmo padrao de todas as
 -- fontes de periodo do portal:
 --   cost_records.period           -> aaaaMMdd reduzido aos 6 primeiros
@@ -71,10 +75,10 @@ create table if not exists public.auto_parts_entry_cost_head (
 
 create table if not exists public.auto_parts_entry_cost_monthly (
   version_id uuid not null references public.auto_parts_entry_cost_versions (id) on delete cascade,
-  branch_code text not null,
+  branch_code text not null check (branch_code <> ''),
   warehouse_code text not null,
-  aggregate_code text not null,
-  product_code text not null,
+  aggregate_code text not null check (aggregate_code <> ''),
+  product_code text not null check (product_code <> ''),
   period text not null check (period ~ '^[0-9]{4}(0[1-9]|1[0-2])$'),
   quantity numeric(18, 6) not null,
   total_value numeric(18, 6) not null,
