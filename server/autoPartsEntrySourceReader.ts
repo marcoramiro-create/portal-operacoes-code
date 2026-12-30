@@ -1,13 +1,11 @@
 import type { Client } from "pg";
 import { normalizeProductCode } from "./operationalNormalization";
 import type { AutoPartsEntryRow } from "./autoPartsEntryCost";
-
 export type AutoPartsEntryReaderOptions = {
   sd1BatchId: string;
   sf1BatchId: string;
   branchCode?: string;
 };
-
 export type AutoPartsEntryReadResult = {
   rows: AutoPartsEntryRow[];
   sd1Rows: number;
@@ -17,9 +15,7 @@ export type AutoPartsEntryReadResult = {
   excludedProductType: number;
   excludedWarehouse: number;
 };
-
 type Queryable = Pick<Client, "query">;
-
 /**
  * Decisões do Marco (29/12/2026):
  *  - Produto com tipo VN ou NU NÃO entra no projeto (excluído neste leitor).
@@ -27,10 +23,17 @@ type Queryable = Pick<Client, "query">;
  *  - Produto sem agregado no SB1 soma em separado: aggregateCode = próprio código.
  *  - Devoluções (1202/2202) e linhas com quantidade zero continuam rejeitadas
  *    pelo motor (autoPartsEntryCost.ts); nada muda aqui.
+ *
+ * CORREÇÃO 30/12/2026 (achado de auditoria): o leitor tolera as DUAS origens de lote —
+ * coluna preenchida (lote antigo/script operationalSummaryImport) e coluna vazia com o dado
+ * só em normalized_payload (lote da tela antes da correção do insert).
+ *   warehouse_code   -> normalized_payload->>'warehouse'
+ *   total_value      -> normalized_payload->>'totalValue'
+ *   invoice_number   -> normalized_payload->>'document'
+ *   invoice_series   -> normalized_payload->>'series'
  */
 const EXCLUDED_PRODUCT_TYPES = new Set(["VN", "NU"]);
 const EXCLUDED_WAREHOUSE_CODES = new Set(["VN"]);
-
 /**
  * Lê os lotes SD1/SF1 já gravados em operational_source_rows e devolve as
  * linhas no contrato de calculateAutoPartsEntryCost.
@@ -60,18 +63,21 @@ const EXCLUDED_WAREHOUSE_CODES = new Set(["VN"]);
  */
 const READ_ROWS_SQL = `
 with sf1 as (
-  select branch_code, invoice_number, invoice_series, supplier_code, supplier_store, event_date
+  select branch_code,
+         coalesce(nullif(invoice_number, ''), normalized_payload->>'document', '') as invoice_number,
+         coalesce(nullif(invoice_series, ''), normalized_payload->>'series', '') as invoice_series,
+         supplier_code, supplier_store, event_date
     from public.operational_source_rows
    where batch_id = $2
 )
 select r.source_row_number as "sourceRowNumber",
        coalesce(r.branch_code, '') as "branchCode",
-       coalesce(r.warehouse_code, '') as "warehouseCode",
+       coalesce(nullif(r.warehouse_code, ''), r.normalized_payload->>'warehouse', '') as "warehouseCode",
        coalesce(r.product_code, '') as "productCode",
        coalesce(r.aggregate_product_code, '') as "aggregateCodeFromRow",
        coalesce(s.event_date, r.event_date)::text as "effectiveDate",
-       coalesce(r.invoice_number, '') as "invoiceNumber",
-       coalesce(r.invoice_series, '') as "invoiceSeries",
+       coalesce(nullif(r.invoice_number, ''), r.normalized_payload->>'document', '') as "invoiceNumber",
+       coalesce(nullif(r.invoice_series, ''), r.normalized_payload->>'series', '') as "invoiceSeries",
        coalesce(r.normalized_payload->>'item', '') as "itemNumber",
        coalesce(r.supplier_code, '') as "supplierCode",
        coalesce(r.supplier_store, '') as "supplierStore",
@@ -79,18 +85,17 @@ select r.source_row_number as "sourceRowNumber",
        coalesce(r.normalized_payload->>'tes', '') as "tes",
        r.quantity::text as "quantity",
        r.unit_value::text as "unitValue",
-       r.total_value::text as "totalValue",
+       coalesce(r.total_value, nullif(r.normalized_payload->>'totalValue', '')::numeric)::text as "totalValue",
        (s.event_date is not null) as "sf1Matched"
   from public.operational_source_rows r
   left join sf1 s
     on s.branch_code = r.branch_code
-   and s.invoice_number = r.invoice_number
-   and s.invoice_series is not distinct from r.invoice_series
+   and s.invoice_number = coalesce(nullif(r.invoice_number, ''), r.normalized_payload->>'document', '')
+   and s.invoice_series = coalesce(nullif(r.invoice_series, ''), r.normalized_payload->>'series', '')
    and s.supplier_code is not distinct from r.supplier_code
    and s.supplier_store is not distinct from r.supplier_store
  where r.batch_id = $1
 `;
-
 const READ_AGGREGATES_SQL = `
 select p.product_code as "productCode",
        a.aggregate_code as "aggregateCode"
@@ -99,13 +104,11 @@ select p.product_code as "productCode",
   join public.product_aggregates a on a.id = m.aggregate_id
  where m.active = true
 `;
-
 const READ_PRODUCT_TYPES_SQL = `
 select product_code as "productCode",
        coalesce(product_type, '') as "productType"
   from public.products
 `;
-
 export async function readAutoPartsEntryRows(
   client: Queryable,
   options: AutoPartsEntryReaderOptions,
@@ -116,14 +119,12 @@ export async function readAutoPartsEntryRows(
   for (const row of aggregateRows.rows) {
     aggregateByProduct.set(normalizeProductCode(row.productCode), row.aggregateCode);
   }
-
   // Mapa produto -> tipo (VN / NU / ...), também pelo código normalizado.
   const productTypeRows = await client.query<{ productCode: string; productType: string }>(READ_PRODUCT_TYPES_SQL);
   const productTypeByCode = new Map<string, string>();
   for (const row of productTypeRows.rows) {
     productTypeByCode.set(normalizeProductCode(row.productCode), row.productType.trim().toUpperCase());
   }
-
   const params: unknown[] = [options.sd1BatchId, options.sf1BatchId];
   let branchFilter = "";
   if (options.branchCode) {
@@ -149,7 +150,6 @@ export async function readAutoPartsEntryRows(
     totalValue: string | null;
     sf1Matched: boolean;
   }>(`${READ_ROWS_SQL}${branchFilter} order by r.source_row_number`, params);
-
   const rows: AutoPartsEntryRow[] = [];
   let sf1Matched = 0;
   let withoutAggregate = 0;
