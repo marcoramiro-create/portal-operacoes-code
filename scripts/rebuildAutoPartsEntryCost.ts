@@ -133,12 +133,14 @@ async function main() {
     if (!sf1Batch) throw new Error("Não existe lote SF1 'processed' para materializar.");
 
     // Mesmos lotes já publicados e íntegros: só repara o head e sai.
-    // Ignora versões PARCIAIS (metadata.partial = true, geradas com --branch):
-    // reaproveitar uma delas apontaria o head para um recorte de filial.
+    // Só considera versão GLOBAL: ignora qualquer versão gerada com --branch.
+    // A checagem usa metadata->>'branch' (não só metadata.partial), porque
+    // versões antigas podem não ter a chave partial.
     if (!branchArg) {
       const already = await lock.query<{ id: string }>(
         `select id::text from public.auto_parts_entry_cost_versions
           where sd1_batch_id = $1::uuid and sf1_batch_id = $2::uuid and status = 'ready'
+            and coalesce(metadata->>'branch', '') = ''
             and coalesce((metadata->>'partial')::boolean, false) = false
           limit 1`,
         [sd1Batch.id, sf1Batch.id],
