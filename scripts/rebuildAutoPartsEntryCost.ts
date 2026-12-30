@@ -18,6 +18,10 @@
 //
 // PERÍODO: o motor devolve 'YYYY-MM' (periodOf -> value.slice(0,7)); o schema
 // só aceita YYYYMM. A conversão acontece aqui, antes do insert.
+//
+// PUBLICACAO: sem --branch publica (status ready + head). Com --branch o
+// resultado é um RECORTE de conferência: fica ready, mas published_at nulo e
+// metadata.partial = true, e NUNCA vai para o head.
 // ============================================================
 import { randomUUID } from "node:crypto";
 import { Pool, type PoolClient } from "pg";
@@ -129,11 +133,13 @@ async function main() {
     if (!sf1Batch) throw new Error("Não existe lote SF1 'processed' para materializar.");
 
     // Mesmos lotes já publicados e íntegros: só repara o head e sai.
-    // (Com --branch o resultado é parcial, então nunca reaproveita versão global.)
+    // Ignora versões PARCIAIS (metadata.partial = true, geradas com --branch):
+    // reaproveitar uma delas apontaria o head para um recorte de filial.
     if (!branchArg) {
       const already = await lock.query<{ id: string }>(
         `select id::text from public.auto_parts_entry_cost_versions
           where sd1_batch_id = $1::uuid and sf1_batch_id = $2::uuid and status = 'ready'
+            and coalesce((metadata->>'partial')::boolean, false) = false
           limit 1`,
         [sd1Batch.id, sf1Batch.id],
       );
@@ -158,10 +164,9 @@ async function main() {
     versionId = randomUUID();
     await lock.query(
       `insert into public.auto_parts_entry_cost_versions
-         (id, sd1_batch_id, sf1_batch_id, status,
-          metadata)
+         (id, sd1_batch_id, sf1_batch_id, status, metadata)
        values ($1::uuid, $2::uuid, $3::uuid, 'building', $4::jsonb)`,
-      [versionId, sd1Batch.id, sf1Batch.id, JSON.stringify({ branch: branchArg ?? null, builder: "rebuildAutoPartsEntryCost" })],
+      [versionId, sd1Batch.id, sf1Batch.id, JSON.stringify({ branch: branchArg ?? null, partial: Boolean(branchArg), builder: "rebuildAutoPartsEntryCost" })],
     );
 
     // Leitura no mesmo pool do serviço: o leitor devolve as linhas no contrato do motor.
@@ -201,8 +206,39 @@ async function main() {
 
     await lock.query("analyze public.auto_parts_entry_cost_monthly");
 
-    await lock.query("begin");
-    try {
+    // ATENÇÃO: com --branch o resultado é um RECORTE. Ele fica pronto para
+    // conferência, mas NUNCA vai para o head — senão qualquer leitor passaria a
+    // ver uma filial só como se fosse a base inteira.
+    if (branchArg) {
+      await lock.query(
+        `update public.auto_parts_entry_cost_versions
+            set status = 'ready',
+                published_at = null,
+                built_at = now(),
+                period_start = $2,
+                period_end = $3,
+                sd1_rows = $4,
+                sf1_matched = $5,
+                sf1_unmatched = $6,
+                without_aggregate = $7,
+                excluded_product_type = $8,
+                excluded_warehouse = $9,
+                accepted_rows = $10,
+                rejected_rows = $11,
+                duplicate_rows = $12,
+                monthly_rows = $13,
+                error_message = null,
+                metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('partial', true, 'published_to_head', false),
+                updated_at = now()
+          where id = $1::uuid`,
+        [
+          versionId, periodStart, periodEnd,
+          read.sd1Rows, read.sf1Matched, read.sf1Unmatched, read.withoutAggregate,
+          read.excludedProductType, read.excludedWarehouse,
+          analysis.acceptedRows, analysis.rejectedRows, analysis.duplicateRows, facts.length,
+        ],
+      );
+    } else {
       await lock.query(
         `update public.auto_parts_entry_cost_versions
             set status = 'ready',
@@ -236,16 +272,14 @@ async function main() {
          on conflict (singleton) do update set version_id = excluded.version_id, updated_at = now()`,
         [versionId],
       );
-      await lock.query("commit");
-    } catch (error) {
-      await lock.query("rollback").catch(() => undefined);
-      throw error;
     }
 
     console.log(JSON.stringify({
       status: "ready",
       database: "portal_operacoes",
       branch: branchArg ?? null,
+      partial: Boolean(branchArg),
+      publishedToHead: !branchArg,
       sd1BatchId: sd1Batch.id,
       sf1BatchId: sf1Batch.id,
       versionId,
