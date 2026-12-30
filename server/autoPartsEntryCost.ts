@@ -1,10 +1,17 @@
+import { classifyCfopCategory, type CfopCategory } from "./cfopCategory";
 import { cleanSourceText, normalizeBranchCode, normalizeProductCode, parseSourceNumber } from "./operationalNormalization";
 
+/**
+ * Carteira de CFOPs aprovada em 10/12/2026.
+ *
+ * ATENÇÃO (30/12/2026): esta lista NÃO filtra mais nada. A regra do Marco é
+ * que nenhum CFOP seja descartado — a classificação por categoria vive em
+ * `cfopCategory.ts` e a leitura filtra por categoria. A lista fica aqui só
+ * como referência histórica do que era considerado compra na primeira versão.
+ */
 export const AUTO_PARTS_ENTRY_CFOPS = [
   "1101", "1102", "1117", "1401", "1403", "1922", "2102", "2403",
 ] as const;
-
-const ALLOWED_CFOPS = new Set<string>(AUTO_PARTS_ENTRY_CFOPS);
 
 export type AutoPartsEntryRow = {
   sourceRowNumber: number;
@@ -27,7 +34,7 @@ export type AutoPartsEntryRow = {
 
 export type EntryCostIssue = {
   sourceRowNumber: number;
-  code: "CFOP_NAO_APROVADO" | "DATA_INVALIDA" | "CHAVE_INCOMPLETA" | "VALOR_INVALIDO" | "DUPLICIDADE";
+  code: "DATA_INVALIDA" | "CHAVE_INCOMPLETA" | "VALOR_INVALIDO" | "DUPLICIDADE";
   message: string;
 };
 
@@ -37,6 +44,7 @@ export type MonthlyEntryCost = {
   warehouseCode: string;
   aggregateCode: string;
   productCode: string;
+  cfopCategory: CfopCategory;
   quantity: number;
   totalValue: number;
   weightedAverageCost: number | null;
@@ -51,6 +59,10 @@ export type EntryCostAnalysis = {
   rejectedRows: number;
   duplicateRows: number;
   cfopsFound: string[];
+  /** CFOPs que apareceram na origem e não estão na tabela oficial: ficam em OUTRAS. */
+  unknownCfops: string[];
+  /** Quantas linhas e quanto valor por categoria — o retrato de uma vez. */
+  categorySummary: Record<string, { rows: number; totalValue: number }>;
 };
 
 function periodOf(date: string): string | null {
@@ -85,6 +97,8 @@ export function calculateAutoPartsEntryCost(input: {
   const issues: EntryCostIssue[] = [];
   const seen = new Set<string>();
   const cfopsFound = new Set<string>();
+  const unknownCfops = new Set<string>();
+  const categorySummary: Record<string, { rows: number; totalValue: number }> = {};
   let acceptedRows = 0;
   let rejectedRows = 0;
   let duplicateRows = 0;
@@ -104,12 +118,12 @@ export function calculateAutoPartsEntryCost(input: {
     if (aggregateFilter && aggregateCode !== aggregateFilter) continue;
     if (productFilter && productCode !== productFilter) continue;
 
+    // REGRA 30/12/2026: nenhum CFOP é descartado. A categoria viaja com o fato
+    // e a leitura escolhe o indicador (compra / transferência / ...).
+    const cfopCategory = classifyCfopCategory(cfop);
+    if (cfopCategory === "OUTRAS" && cfop) unknownCfops.add(cfop);
+
     const period = periodOf(row.effectiveDate);
-    if (!ALLOWED_CFOPS.has(cfop)) {
-      rejectedRows += 1;
-      issues.push({ sourceRowNumber: row.sourceRowNumber, code: "CFOP_NAO_APROVADO", message: `CFOP ${cfop || "vazio"} fora do escopo de entradas.` });
-      continue;
-    }
     if (!period) {
       rejectedRows += 1;
       issues.push({ sourceRowNumber: row.sourceRowNumber, code: "DATA_INVALIDA", message: "Data efetiva de entrada inválida ou ausente." });
@@ -125,9 +139,19 @@ export function calculateAutoPartsEntryCost(input: {
     const totalValue = numberOrNull(row.totalValue);
     const unitValue = numberOrNull(row.unitValue);
     const value = totalValue ?? (quantity != null && unitValue != null ? quantity * unitValue : null);
-    if (quantity == null || quantity <= 0 || value == null || !Number.isFinite(value)) {
+
+    // Quantidade zero é legítima fora de compra/transferência: serviço (1933),
+    // frete (1352/1353), energia (1253) e lançamento simbólico (1601/1602/1605)
+    // têm valor sem quantidade. Descartá-los seria voltar a jogar dado fora.
+    const needsPositiveQuantity = cfopCategory === "COMPRA" || cfopCategory === "TRANSFERENCIA";
+    if (quantity == null || quantity < 0 || value == null || !Number.isFinite(value)) {
       rejectedRows += 1;
-      issues.push({ sourceRowNumber: row.sourceRowNumber, code: "VALOR_INVALIDO", message: "Quantidade deve ser positiva e o valor da entrada deve ser válido." });
+      issues.push({ sourceRowNumber: row.sourceRowNumber, code: "VALOR_INVALIDO", message: "Quantidade ou valor da entrada inválido." });
+      continue;
+    }
+    if (needsPositiveQuantity && quantity <= 0) {
+      rejectedRows += 1;
+      issues.push({ sourceRowNumber: row.sourceRowNumber, code: "VALOR_INVALIDO", message: "Compra/transferência exige quantidade positiva para formar custo." });
       continue;
     }
 
@@ -140,9 +164,18 @@ export function calculateAutoPartsEntryCost(input: {
     seen.add(uniqueKey);
     acceptedRows += 1;
 
-    const key = [branchCode, cleanSourceText(row.warehouseCode), aggregateCode, productCode, period].join("|");
+    const summary = categorySummary[cfopCategory] ?? { rows: 0, totalValue: 0 };
+    summary.rows += 1;
+    summary.totalValue += value;
+    categorySummary[cfopCategory] = summary;
+
+    // A categoria entra na chave: compra e transferência têm preço de natureza
+    // diferente e não podem ser ponderadas juntas. Já duas compras do mesmo
+    // produto (1101 + 1102) somam no mesmo fato, porque o que se apura ali é o
+    // preço de aquisição.
+    const key = [branchCode, cleanSourceText(row.warehouseCode), aggregateCode, productCode, period, cfopCategory].join("|");
     const current = grouped.get(key) ?? {
-      period, branchCode, warehouseCode: cleanSourceText(row.warehouseCode), aggregateCode, productCode,
+      period, branchCode, warehouseCode: cleanSourceText(row.warehouseCode), aggregateCode, productCode, cfopCategory,
       quantity: 0, totalValue: 0, weightedAverageCost: null, sourceRowCount: 0, loadedFromPreviousMonth: false,
     };
     current.quantity += quantity;
@@ -153,11 +186,13 @@ export function calculateAutoPartsEntryCost(input: {
   }
 
   return {
-    rows: [...grouped.values()].sort((a, b) => `${a.period}|${a.branchCode}|${a.aggregateCode}|${a.productCode}`.localeCompare(`${b.period}|${b.branchCode}|${b.aggregateCode}|${b.productCode}`)),
+    rows: [...grouped.values()].sort((a, b) => `${a.period}|${a.branchCode}|${a.aggregateCode}|${a.productCode}|${a.cfopCategory}`.localeCompare(`${b.period}|${b.branchCode}|${b.aggregateCode}|${b.productCode}|${b.cfopCategory}`)),
     issues,
     acceptedRows,
     rejectedRows,
     duplicateRows,
     cfopsFound: [...cfopsFound].sort(),
+    unknownCfops: [...unknownCfops].sort(),
+    categorySummary,
   };
 }

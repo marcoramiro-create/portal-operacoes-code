@@ -4,6 +4,7 @@
 //
 // Frente: Etapa 2 do custo de entrada (decisão do Marco, 10/12/2026).
 // Migration: supabase/migrations/0064_auto_parts_entry_cost_store.sql
+//            supabase/migrations/0065_auto_parts_entry_cost_cfop_category.sql
 //
 // Uso (na VM, dentro de /home/ubuntu/portal-operacoes-homolog):
 //   npx tsx --env-file=.env scripts/rebuildAutoPartsEntryCost.ts
@@ -11,7 +12,9 @@
 //
 // REGRAS DE NEGÓCIO (fechadas pelo Marco):
 //  - Fonte: SD1 (itens) x SF1 (cabeçalho) x SB1 (agregado). Nada de RM BIS.
-//  - Só CFOPs aprovados entram (autoPartsEntryCost.ts).
+//  - NENHUM CFOP é descartado (regra de 30/12/2026): cada linha vira fato com
+//    a categoria ao lado (server/cfopCategory.ts). A leitura filtra por
+//    categoria; o rebuild nunca joga dado fora.
 //  - Média ponderada mensal por filial+armazém+agregado+produto+mês.
 //  - O motor e o leitor NÃO são alterados aqui: este script só os consome.
 //  - Histórico preservado: versão anterior nunca é apagada.
@@ -87,7 +90,7 @@ async function insertFacts(client: PoolClient, versionId: string, facts: Monthly
   if (!facts.length) return;
   const params: unknown[] = [];
   const tuples = facts.map((fact, index) => {
-    const n = index * 10;
+    const n = index * 11;
     params.push(
       versionId,
       fact.branchCode,
@@ -95,19 +98,20 @@ async function insertFacts(client: PoolClient, versionId: string, facts: Monthly
       fact.aggregateCode,
       fact.productCode,
       mapPeriod(fact.period),
+      fact.cfopCategory,
       fact.quantity,
       fact.totalValue,
       fact.weightedAverageCost,
       fact.sourceRowCount,
     );
-    return `($${n + 1}::uuid,$${n + 2}::text,$${n + 3}::text,$${n + 4}::text,$${n + 5}::text,$${n + 6}::text,$${n + 7}::numeric,$${n + 8}::numeric,$${n + 9}::numeric,$${n + 10}::integer)`;
+    return `($${n + 1}::uuid,$${n + 2}::text,$${n + 3}::text,$${n + 4}::text,$${n + 5}::text,$${n + 6}::text,$${n + 7}::text,$${n + 8}::numeric,$${n + 9}::numeric,$${n + 10}::numeric,$${n + 11}::integer)`;
   });
   await client.query(
     `insert into public.auto_parts_entry_cost_monthly
        (version_id, branch_code, warehouse_code, aggregate_code, product_code,
-        period, quantity, total_value, weighted_average_cost, source_row_count)
+        period, cfop_category, quantity, total_value, weighted_average_cost, source_row_count)
      values ${tuples.join(",")}
-     on conflict (version_id, branch_code, warehouse_code, aggregate_code, product_code, period) do update
+     on conflict (version_id, branch_code, warehouse_code, aggregate_code, product_code, period, cfop_category) do update
        set quantity = excluded.quantity,
            total_value = excluded.total_value,
            weighted_average_cost = excluded.weighted_average_cost,
@@ -229,8 +233,9 @@ async function main() {
                 rejected_rows = $11,
                 duplicate_rows = $12,
                 monthly_rows = $13,
+                category_rows = $14::jsonb,
                 error_message = null,
-                metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('partial', true, 'published_to_head', false),
+                metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('partial', true, 'published_to_head', false, 'cfops_found', $15::jsonb, 'unknown_cfops', $16::jsonb),
                 updated_at = now()
           where id = $1::uuid`,
         [
@@ -238,6 +243,7 @@ async function main() {
           read.sd1Rows, read.sf1Matched, read.sf1Unmatched, read.withoutAggregate,
           read.excludedProductType, read.excludedWarehouse,
           analysis.acceptedRows, analysis.rejectedRows, analysis.duplicateRows, facts.length,
+          JSON.stringify(analysis.categorySummary), JSON.stringify(analysis.cfopsFound), JSON.stringify(analysis.unknownCfops),
         ],
       );
     } else {
@@ -258,7 +264,9 @@ async function main() {
                 rejected_rows = $11,
                 duplicate_rows = $12,
                 monthly_rows = $13,
+                category_rows = $14::jsonb,
                 error_message = null,
+                metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('cfops_found', $15::jsonb, 'unknown_cfops', $16::jsonb),
                 updated_at = now()
           where id = $1::uuid`,
         [
@@ -266,6 +274,7 @@ async function main() {
           read.sd1Rows, read.sf1Matched, read.sf1Unmatched, read.withoutAggregate,
           read.excludedProductType, read.excludedWarehouse,
           analysis.acceptedRows, analysis.rejectedRows, analysis.duplicateRows, facts.length,
+          JSON.stringify(analysis.categorySummary), JSON.stringify(analysis.cfopsFound), JSON.stringify(analysis.unknownCfops),
         ],
       );
       await lock.query(
@@ -297,6 +306,9 @@ async function main() {
       rejectedRows: analysis.rejectedRows,
       duplicateRows: analysis.duplicateRows,
       monthlyRows: facts.length,
+      categorySummary: analysis.categorySummary,
+      cfopsFound: analysis.cfopsFound.length,
+      unknownCfops: analysis.unknownCfops,
     }));
   } catch (error) {
     if (versionId) {

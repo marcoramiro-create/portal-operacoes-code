@@ -20,14 +20,54 @@ describe("calculateAutoPartsEntryCost", () => {
     expect(result.rows[0].weightedAverageCost).toBeCloseTo(474.50625, 8);
   });
 
-  it("rejeita CFOP fora do escopo e mantém os códigos como texto", () => {
+  it("NÃO descarta CFOP fora da carteira antiga: classifica e mantém (regra 30/12/2026)", () => {
     const result = calculateAutoPartsEntryCost({ rows: [
-      { ...base, sourceRowNumber: 1, branchCode: "303", productCode: "000001234", aggregateCode: "000045", cfop: "5102", quantity: 1, unitValue: "10" },
+      { ...base, sourceRowNumber: 1, quantity: 1, unitValue: "10", totalValue: "10", cfop: "5102" },
     ] });
 
-    expect(result.acceptedRows).toBe(0);
-    expect(result.rejectedRows).toBe(1);
-    expect(result.issues[0]?.code).toBe("CFOP_NAO_APROVADO");
+    // 5102 é saída, não entrada: fica em OUTRAS, mas o dado NÃO é jogado fora.
+    expect(result.acceptedRows).toBe(1);
+    expect(result.rejectedRows).toBe(0);
+    expect(result.rows).toHaveLength(1);
+    expect(result.rows[0]?.cfopCategory).toBe("OUTRAS");
+  });
+
+  it("classifica importação como COMPRA e transferência como TRANSFERENCIA", () => {
+    const result = calculateAutoPartsEntryCost({ rows: [
+      { ...base, sourceRowNumber: 1, cfop: "3102", quantity: 260, totalValue: "274628,65" },
+      { ...base, sourceRowNumber: 2, cfop: "1152", invoiceNumber: "0009", quantity: 10, totalValue: "1000" },
+      { ...base, sourceRowNumber: 3, cfop: "1933", invoiceNumber: "0010", quantity: 0, totalValue: "5967,24" },
+    ] });
+
+    expect(result.acceptedRows).toBe(3);
+    expect(result.rejectedRows).toBe(0);
+    const porCategoria = new Map(result.rows.map(r => [r.cfopCategory, r]));
+    expect(porCategoria.get("COMPRA")?.quantity).toBe(260);          // importação entra em COMPRA
+    expect(porCategoria.get("TRANSFERENCIA")?.quantity).toBe(10);
+    expect(porCategoria.get("NAO_MERCADORIA")?.totalValue).toBeCloseTo(5967.24, 2);
+  });
+
+  it("compra e transferência do mesmo produto no mês NÃO se somam (preços de natureza diferente)", () => {
+    const result = calculateAutoPartsEntryCost({ rows: [
+      { ...base, sourceRowNumber: 1, cfop: "1102", quantity: 10, totalValue: "100" },
+      { ...base, sourceRowNumber: 2, cfop: "1152", invoiceNumber: "0011", quantity: 10, totalValue: "500" },
+    ] });
+
+    expect(result.rows).toHaveLength(2);
+    expect(result.rows.find(r => r.cfopCategory === "COMPRA")?.weightedAverageCost).toBeCloseTo(10, 6);
+    expect(result.rows.find(r => r.cfopCategory === "TRANSFERENCIA")?.weightedAverageCost).toBeCloseTo(50, 6);
+  });
+
+  it("duas compras do mesmo produto no mês somam no mesmo fato (mesmo preço de aquisição)", () => {
+    const result = calculateAutoPartsEntryCost({ rows: [
+      { ...base, sourceRowNumber: 1, cfop: "1101", quantity: 10, totalValue: "100" },
+      { ...base, sourceRowNumber: 2, cfop: "1102", invoiceNumber: "0012", quantity: 10, totalValue: "300" },
+    ] });
+
+    expect(result.rows).toHaveLength(1);
+    expect(result.rows[0].cfopCategory).toBe("COMPRA");
+    expect(result.rows[0].quantity).toBe(20);
+    expect(result.rows[0].weightedAverageCost).toBeCloseTo(20, 6);
   });
 
   it("descarta repetição da mesma chave documental sem somar duas vezes", () => {

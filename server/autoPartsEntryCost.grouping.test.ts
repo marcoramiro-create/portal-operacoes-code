@@ -102,14 +102,16 @@ describe("calculateAutoPartsEntryCost — agrupamento por item", () => {
     expect(result.rows[0]?.weightedAverageCost).toBeCloseTo(1600 / 14, 10);
   });
 
-  it("rejeita CFOP fora do escopo de entradas sem inventar custo", () => {
+  it("mantém o CFOP fora do escopo antigo, classificado em OUTRAS (regra 30/12/2026)", () => {
     const result = calculateAutoPartsEntryCost({
       rows: [row({ cfop: "5102" })],
     });
 
-    expect(result.acceptedRows).toBe(0);
-    expect(result.rows).toHaveLength(0);
-    expect(result.issues[0]?.code).toBe("CFOP_NAO_APROVADO");
+    // A regra mudou: o dado não é descartado. 5102 é saída (não entrada),
+    // então cai em OUTRAS — mas o fato existe e é auditável.
+    expect(result.acceptedRows).toBe(1);
+    expect(result.rows).toHaveLength(1);
+    expect(result.rows[0]?.cfopCategory).toBe("OUTRAS");
     expect(result.cfopsFound).toEqual(["5102"]);
   });
 });
